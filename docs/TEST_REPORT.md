@@ -165,6 +165,47 @@ confirmed the app renders — 8 seeded pins, the「顯示 8 個地點」chip, an
 bottom navigation. This is a smoke check of the signed build, not a re-run of
 the integration suite against it.
 
+```
+$ flutter build ipa
+...
+Built IPA to build/ios/ipa
+```
+`flutter build ipa` succeeded on this machine, whose two valid code-signing
+identities (`security find-identity -v -p codesigning`) —
+`Apple Development: howard_tw@yahoo.com.tw (T48W5K7VC2)` and
+`Apple Distribution: Chia-hao Tai (9KRJ83FMAF)` — confirm a paid Apple
+Developer Program membership exists here under team `9KRJ83FMAF`, which
+`ios/Runner.xcodeproj/project.pbxproj` already targets automatically. The
+build produced archive `build/ios/archive/Runner.xcarchive` (**179.2 MB**)
+and exported IPA `build/ios/ipa/place_echo.ipa` (**21.9 MB**), plus
+`ExportOptions.plist`, `DistributionSummary.plist`, `Packaging.log`. Build
+metadata: Version 1.0.0, Build 1, Display Name 地方記憶地圖, Deployment
+Target 15.0.
+
+```
+$ codesign -dv --verbose=2 Payload/Runner.app
+Identifier=com.example.placeEcho
+Authority=Apple Distribution: Chia-hao Tai (9KRJ83FMAF)
+Authority=Apple Worldwide Developer Relations Certification Authority
+Authority=Apple Root CA
+TeamIdentifier=9KRJ83FMAF
+```
+The IPA was unpacked and its signature inspected as above. The embedded
+provisioning profile is `iOS Team Store Provisioning Profile:
+com.example.placeEcho`, an **App Store distribution** profile whose
+`get-task-allow` entitlement is `false` — confirming this is a genuine
+distribution build, not a development one. **This verification was by
+signature/provisioning-profile inspection only** — the IPA was **not**
+installed on a physical device and **not** tested through TestFlight; no
+physical iOS hardware was used anywhere in this delivery. Two warnings from
+the build itself would block real App Store review and are recorded, not
+softened: `Your application still contains the default "com.example" bundle
+identifier.` and `App icon is set to the default placeholder icon.` /
+`Launch image is set to the default placeholder icon.` A side effect of
+automatic signing: this build registered the App ID `com.example.placeEcho`
+on the client's Apple Developer team (`9KRJ83FMAF`) and issued a Team Store
+provisioning profile for it — see `docs/RELEASE.md` §1.
+
 ## 5. Defects found and fixed during the build
 
 Severity per `04_delivery_and_acceptance.md` §5 (S1: data leak / security
@@ -189,8 +230,16 @@ sites and #2/#3's SQL all passed `flutter analyze` / hand-review respectively.
 
 Stated plainly, not softened:
 
-- **No TestFlight build or distribution testing.** No Apple Developer
-  Program membership exists in this environment; see `docs/RELEASE.md`.
+- **A signed App Store distribution IPA now exists (`build/ios/ipa/
+  place_echo.ipa`, 21.9 MB) and was verified by `codesign` signature and
+  provisioning-profile inspection, but it has not been uploaded to
+  TestFlight, not installed on a physical device, and not tested through
+  TestFlight** — no physical iOS hardware was used anywhere in this
+  delivery. The upload itself needs an App Store Connect app record and
+  credentials not available here; the bundle id and app icon/launch image
+  are still Flutter's placeholder defaults, which the build itself flagged
+  as would-block-review warnings. See §4 and `docs/RELEASE.md` §1 for the
+  full account.
 - **A signed Android release APK now exists and was smoke-tested on an
   emulator, but only with a development keystore, and only on emulator —
   not on physical Android hardware, and not through Google Play.** The
@@ -198,11 +247,16 @@ Stated plainly, not softened:
   §4. See `docs/RELEASE.md` for exactly what was and wasn't verified.
 - **OSM raster map tiles did not load in the headless Android emulator.**
   Pins, the「顯示 8 個地點」chip, and the bottom navigation all rendered
-  correctly (§4), but the map background stayed blank grey. Most likely
-  headless-emulator networking or the software GPU
-  (`-gpu swiftshader_indirect`) rather than an app defect, but this was not
-  diagnosed and not retested on a physical Android device — it remains
-  untested/unexplained.
+  correctly (§4), but the map background stayed blank grey, and still did
+  after a 35-second settle on a second run. `adb logcat` showed no
+  `SocketException`, no cleartext-traffic block, and no Flutter-level error;
+  DNS resolved `tile.openstreetmap.org` but ping through the emulator's NAT
+  showed 50% packet loss, and the image had no `curl` to test HTTPS directly.
+
+  Evidence points to an emulator artifact rather than an app defect: the same
+  tile layer, same code, renders correctly on the iOS Simulator and in a
+  desktop browser. It was **not** root-caused, and was **not** retested on a
+  physical Android device — treat Android tile rendering as unverified.
 - **No real Supabase integration testing.** The Supabase layer was verified
   against a hand-built stand-in for `auth`/`storage` in a bare Postgres
   container (`supabase/test/00_prelude.sql`), never against an actual

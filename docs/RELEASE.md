@@ -1,10 +1,19 @@
 # Release runbook
 
 Covers spec condition 11 (`02_mvp_scope_v0.3.md` §2): iOS TestFlight and a
-signed Android APK. **TestFlight cannot be produced in this environment** —
-there is no Apple Developer account. **A signed Android release APK has now
-been produced and verified** — the Android SDK and a JDK (OpenJDK 21) are
-installed, `flutter doctor` is fully green (including
+signed Android APK. **A signed, TestFlight-uploadable iOS IPA has now been
+built and verified in this environment.** This machine has two valid
+code-signing identities (`security find-identity -v -p codesigning`):
+`Apple Development: howard_tw@yahoo.com.tw (T48W5K7VC2)` and
+`Apple Distribution: Chia-hao Tai (9KRJ83FMAF)` — the presence of the
+Distribution identity means a paid Apple Developer Program membership does
+exist here, under team `9KRJ83FMAF`. `flutter build ipa` succeeded using
+that team's automatic signing and produced a genuine App Store distribution
+IPA, verified by `codesign`. What has **not** happened is the upload itself
+— see §1 for the full account, including a registration side effect and two
+warnings that would block real App Store review. **A signed Android release
+APK has also been produced and verified** — the Android SDK and a JDK
+(OpenJDK 21) are installed, `flutter doctor` is fully green (including
 `[✓] Android toolchain - develop for Android devices (Android SDK version
 36.0.0)`), and a real release signing config exists
 (`android/app/build.gradle.kts`, commit `683e93d`). That build was signed
@@ -22,7 +31,8 @@ assumed.
 | iOS Simulator debug build | ✅ Yes | `flutter build ios --simulator --debug` succeeds; this is also what `flutter test integration_test/app_test.dart` builds and runs under the hood — see `docs/TEST_REPORT.md`. |
 | iOS device release **compile** (no signing) | ✅ Yes | `flutter build ios --release --no-codesign` succeeds (`build/ios/iphoneos/Runner.app`, 19.4MB) — proves the release Dart/Flutter compilation pipeline itself is sound, independent of signing. |
 | iOS Simulator release build | ❌ Not applicable | `flutter build ios --simulator --release` fails immediately with `Release mode is not supported for simulators` — this is a Flutter tooling constraint, not a gap in this repo. Release-mode testing is only possible on a real device or via `--no-codesign` as above. |
-| `flutter build ipa` / TestFlight upload | ❌ Not possible here | Needs a real Apple Developer Program membership and provisioning; none exists in this environment. |
+| `flutter build ipa` (archive + export a signed IPA) | ✅ Yes | Succeeded using automatic signing on team `9KRJ83FMAF` (`Apple Distribution: Chia-hao Tai`): archive `build/ios/archive/Runner.xcarchive` (**179.2 MB**), exported to `build/ios/ipa/place_echo.ipa` (**21.9 MB**). Verified by `codesign -dv --verbose=2`: `Identifier=com.example.placeEcho`, `Authority=Apple Distribution: Chia-hao Tai (9KRJ83FMAF)` → `Apple Worldwide Developer Relations Certification Authority` → `Apple Root CA`, `TeamIdentifier=9KRJ83FMAF`; embedded provisioning profile is `iOS Team Store Provisioning Profile: com.example.placeEcho`, an App Store distribution profile (`get-task-allow = false`). See §1. |
+| TestFlight upload (App Store Connect) | ❌ Not performed here | Needs an App Store Connect app record for the bundle id plus credentials (App Store Connect API key + issuer id, or an app-specific password) — not available in this environment and not guessed. Also not performed: install on a physical device or a TestFlight install — no physical iOS hardware was used anywhere in this delivery. |
 | Android signed release build | ✅ Yes, with a development keystore | `flutter build apk --release` succeeds → `build/app/outputs/flutter-apk/app-release.apk`, **57.9 MB**, signed with a development upload key generated in this environment (not the client's) — see §2. |
 | Android signature verification | ✅ Yes | `apksigner verify` exits 0; `--print-certs` shows `Signer #1 certificate DN: CN=Place Echo MVP, OU=Development, O=Place Echo, L=Taipei, C=TW` — i.e. signed by the upload key, not the Android debug key. Scheme results: **v1 (JAR) false, v2 true, v3 false, v4 false**. |
 | On-device integration suite | ✅ Yes | 6 flows on iOS Simulator (iPhone 17 Pro, iOS 26.4) and 6 flows on an Android emulator (AVD `place_echo_test`, `system-images;android-36;google_apis;arm64-v8a`, Android 16 / API 36) — see `docs/TEST_REPORT.md`. |
@@ -49,43 +59,99 @@ identifier at creation time.
 
 ## 1. iOS: TestFlight
 
-### Prerequisites
+### Prerequisites — now satisfied in this environment
 
-- Apple Developer Program membership (paid, annual) under the account that
-  will own this app.
-- Xcode with that account signed in (Xcode → Settings → Accounts).
-- The bundle id changed per §0.
+Two valid code-signing identities exist on this machine, confirmed with
+`security find-identity -v -p codesigning`:
 
-### Current repo state
+- `Apple Development: howard_tw@yahoo.com.tw (T48W5K7VC2)`
+- `Apple Distribution: Chia-hao Tai (9KRJ83FMAF)`
 
-`ios/Runner.xcodeproj/project.pbxproj` has `CODE_SIGN_STYLE = Automatic` and
-`DEVELOPMENT_TEAM = 9KRJ83FMAF` — a development-only team ID from building on
-the simulator in this environment, **not** the client's Distribution team.
-This must be replaced with the client's own Apple Developer Team ID before
-building for TestFlight.
+The Distribution identity means a paid Apple Developer Program membership
+exists under team `9KRJ83FMAF`, and Xcode is signed in with it.
+`ios/Runner.xcodeproj/project.pbxproj` already had
+`DEVELOPMENT_TEAM = 9KRJ83FMAF` and `CODE_SIGN_STYLE = Automatic` set. The
+bundle id used for this build was still `com.example.placeEcho`, the
+Flutter template's placeholder (§0 below) — it was **not** changed before
+building; see the side effect noted below.
 
-### Steps
+### What was built and verified in this environment
 
-1. In Xcode, open `ios/Runner.xcworkspace`, select the `Runner` target →
-   Signing & Capabilities, and switch `Team` to the client's Apple Developer
-   team. With `Automatic` signing, Xcode will generate the Distribution
-   certificate and provisioning profile on first archive if none exist.
-2. Bump `version`/build number in `pubspec.yaml` (`version: 1.0.0+1` today —
+```sh
+flutter build ipa
+```
+
+succeeded using automatic signing on team `9KRJ83FMAF`, producing:
+
+- Archive: `build/ios/archive/Runner.xcarchive` (**179.2 MB**)
+- Exported, signed IPA: `build/ios/ipa/place_echo.ipa` (**21.9 MB**)
+- Export artifacts alongside it: `ExportOptions.plist`,
+  `DistributionSummary.plist`, `Packaging.log`
+
+Build metadata reported: Version 1.0.0, Build 1, Display Name 地方記憶地圖,
+Deployment Target 15.0.
+
+The IPA was unpacked and inspected with `codesign -dv --verbose=2`:
+
+- `Identifier=com.example.placeEcho`
+- `Authority=Apple Distribution: Chia-hao Tai (9KRJ83FMAF)`, then
+  `Apple Worldwide Developer Relations Certification Authority`, then
+  `Apple Root CA`
+- `TeamIdentifier=9KRJ83FMAF`
+
+The embedded provisioning profile is `iOS Team Store Provisioning Profile:
+com.example.placeEcho` — an **App Store distribution** profile — whose
+`get-task-allow` entitlement is `false`, which is what distinguishes a
+distribution build from a development one. So this artifact is genuinely
+TestFlight-uploadable: signed by the Distribution identity, not a
+development or ad hoc build.
+
+**Side effect worth disclosing:** because signing was `Automatic`, running
+this build registered the App ID `com.example.placeEcho` on the client's
+Apple Developer team (`9KRJ83FMAF`) and issued a Team Store provisioning
+profile for it. The client may want to remove or rename this App ID once
+they pick a real bundle id (§0) — right now it occupies the placeholder
+identifier on their team.
+
+**Two warnings emitted by this build that would block real App Store
+review** — not softened, both must be fixed before this IPA (or any rebuild
+of it) could pass review:
+
+- `Your application still contains the default "com.example" bundle
+  identifier.`
+- `App icon is set to the default placeholder icon.` and `Launch image is
+  set to the default placeholder icon.`
+
+### What still has NOT happened
+
+The IPA has **not** been uploaded to App Store Connect / TestFlight, and it
+has **not** been installed on any physical device or tested through
+TestFlight — no physical iOS hardware was used anywhere in this delivery.
+Verification above was by `codesign`/signature inspection only.
+
+Uploading needs:
+
+1. An App Store Connect app record for the bundle id — change it from the
+   placeholder per §0 first; the App ID side-effect above is on the
+   placeholder id, not a final one.
+2. Credentials: either an App Store Connect API key + issuer id, or an
+   Apple ID app-specific password for `xcrun altool`/Transporter. Neither
+   was available in this environment and neither was guessed.
+
+### Steps to finish the upload
+
+1. Bump `version`/build number in `pubspec.yaml` (`version: 1.0.0+1` today —
    the `+1` is the build number App Store Connect requires to increment on
-   every upload).
-3. Build the archive:
+   every upload) if rebuilding after the first upload for a given bundle id.
+2. Rebuild if the bundle id or icons changed:
    ```sh
-   flutter build ipa --export-options-plist=ios/ExportOptions.plist
+   flutter build ipa
    ```
-   No `ExportOptions.plist` exists in this repo yet — create one (Xcode can
-   generate it: Product → Archive → Distribute App → App Store Connect,
-   which also writes the plist you can then reuse for CLI builds). Output
-   lands in `build/ios/ipa/`.
-4. Upload via **Transporter** (Apple's GUI uploader, simplest) or
-   `xcrun altool --upload-app` / the newer `xcrun notarytool` +
-   `altool`-equivalent flow — either works from CLI once signed in with an
-   app-specific password or API key.
-5. In App Store Connect, the first upload for a new app blocks on two
+   Output lands in `build/ios/ipa/`.
+3. Upload via **Transporter** (Apple's GUI uploader, simplest) or
+   `xcrun altool --upload-app` — either works from CLI once signed in with
+   an app-specific password or API key.
+4. In App Store Connect, the first upload for a new app blocks on two
    questionnaires that don't come from this repo and must be answered by
    whoever has App Store Connect access:
    - **Export compliance**: whether the app uses encryption beyond what
@@ -103,12 +169,12 @@ building for TestFlight.
      triggers. Check each plugin's own privacy manifest (many recent
      versions ship one bundled) and add an app-level one if Xcode's upload
      validation flags a gap; this cannot be verified without an actual App
-     Store Connect upload attempt, which this environment cannot perform.
+     Store Connect upload attempt, which this environment did not perform.
    - Note: `Info.plist` already declares the three runtime permission
      strings the app needs — `NSPhotoLibraryUsageDescription`,
      `NSCameraUsageDescription`, `NSLocationWhenInUseUsageDescription` — so
      those specific prompts should not block upload.
-6. Add testers under TestFlight → Internal Testing (any user with an App
+5. Add testers under TestFlight → Internal Testing (any user with an App
    Store Connect role on the team, available immediately, no Beta App Review)
    or External Testing (any email, requires a first Beta App Review pass —
    budget a few days for that the first time).
@@ -215,21 +281,30 @@ No physical Android device was used anywhere in this delivery.
 ## 3. Summary for the client
 
 This delivery includes source, migrations, deployment docs, the test
-report, and a signed Android release APK (`build/app/outputs/flutter-apk/app-release.apk`,
-57.9 MB) — but not a TestFlight build, and the Android APK is signed with a
-**development** keystore generated in this environment, not the client's
-own. TestFlight requires an Apple Developer Program membership this
-environment does not have and cannot obtain on the client's behalf. A real
-Play Store submission requires the client to generate their own upload
-keystore per §2 above and rebuild — reusing this delivery's development key
-for a real release is not safe, since Google Play permanently binds an app
-to whichever key signs its first submission.
+report, a signed **App Store distribution** IPA
+(`build/ios/ipa/place_echo.ipa`, **21.9 MB**, verified by `codesign` — see
+§1), and a signed Android release APK
+(`build/app/outputs/flutter-apk/app-release.apk`, 57.9 MB). The iOS IPA is
+signed with `Apple Distribution: Chia-hao Tai (9KRJ83FMAF)`, a real
+Distribution identity belonging to this environment's Apple Developer
+account — it has **not** been uploaded to App Store Connect/TestFlight
+(needs an App Store Connect app record and credentials not available here),
+and it still carries the placeholder bundle id and default placeholder
+icon/launch image, both flagged as blockers in §1. The Android APK is
+signed with a **development** keystore generated in this environment, not
+the client's own. A real Play Store submission requires the client to
+generate their own upload keystore per §2 above and rebuild — reusing this
+delivery's development key for a real release is not safe, since Google
+Play permanently binds an app to whichever key signs its first submission.
 
 On-device validation in this delivery covers: the iOS Simulator debug
 build and 6-flow integration suite, the same 6-flow integration suite on an
 Android emulator, and a smoke test of the signed release APK itself on that
 emulator (installs, launches, no crash, UI renders — with one open caveat,
-that map tiles did not load in the headless emulator; see §2). No physical
-Android or iOS hardware, and no TestFlight or Play Store distribution, was
-used or tested anywhere in this delivery — those remain to be done once the
-client supplies the accounts listed in `docs/HANDOVER_CHECKLIST.md`.
+that map tiles did not load in the headless emulator; see §2). The signed
+iOS IPA was verified by signature/provisioning-profile inspection only, not
+by installing it on a device or through TestFlight. No physical Android or
+iOS hardware, and no TestFlight or Play Store distribution, was used or
+tested anywhere in this delivery — those remain to be done once the client
+supplies the accounts and credentials listed in
+`docs/HANDOVER_CHECKLIST.md`.

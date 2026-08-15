@@ -31,11 +31,13 @@
 
 | 項目 | 目前狀態 | 移交動作 | 負責方 |
 |---|---|---|---|
-| Apple Developer Program 會員資格 | 不存在於本環境 | 客戶需擁有或指定一組帳號 | 客戶 🔴 |
-| App Store Connect | 不存在於本環境 | 於 Developer 帳號下建立 App 記錄 | 客戶／受託開發方 🔴 |
-| Bundle identifier | **`com.example.placeEcho`** — 這是 Flutter 專案模板的預設值，尚未改成正式識別碼（`ios/Runner.xcodeproj/project.pbxproj`）。**必須在任何正式發布前更換**，否則無法通過 App Store 審核，也可能與其他開發者的 App 衝突 | 決定最終 bundle id（通常為反向網域，如 `com.clientdomain.placeecho`），於 Xcode 專案與 `docs/RELEASE.md` 所述步驟中更新 | 客戶決定命名，開發方執行 🔴 |
-| 簽署憑證（Signing certificate） | 目前僅有一組本地開發用的 `DEVELOPMENT_TEAM = 9KRJ83FMAF` 與 `CODE_SIGN_STYLE = Automatic`，綁定的是開發用 Apple ID，非客戶正式帳號 | 於客戶的 Apple Developer 帳號下重新產生 Distribution 憑證 | 客戶帳號下由持有簽署權限者執行 🔴 |
-| Provisioning profile | 不存在對應客戶帳號的版本 | 隨新 bundle id／新 Team 重新產生 | 同上 🔴 |
+| Apple Developer Program 會員資格 | **已存在於本環境。** `security find-identity -v -p codesigning` 列出兩組有效簽署身分：`Apple Development: howard_tw@yahoo.com.tw (T48W5K7VC2)` 與 `Apple Distribution: Chia-hao Tai (9KRJ83FMAF)`，代表 team `9KRJ83FMAF` 下有一組付費 Apple Developer Program 會員資格，且已用其自動簽署成功產出 App Store distribution IPA（`build/ios/ipa/place_echo.ipa`，21.9 MB，`codesign` 驗證通過；見 `docs/RELEASE.md` §1） | 確認此帳號／team 即為客戶要長期使用的帳號，或改綁客戶自有的 Apple Developer 帳號 | 客戶確認歸屬 |
+| App Store Connect | **App 記錄尚未建立。** 尚未在 App Store Connect 建立對應 `com.example.placeEcho`（或未來正式 bundle id）的 App 記錄，也沒有上傳用的憑證（App Store Connect API key + issuer id，或 App 專用密碼）——這是唯一仍缺的步驟，簽署後的 IPA 已就緒 | 於 Developer 帳號下建立 App 記錄，取得上傳憑證，執行 `docs/RELEASE.md` §1 所述上傳步驟 | 客戶／受託開發方 🔴 |
+| Bundle identifier | **`com.example.placeEcho`** — 這是 Flutter 專案模板的預設值，尚未改成正式識別碼（`ios/Runner.xcodeproj/project.pbxproj`）。本次產出的簽署 IPA 仍是用這個佔位識別碼建置。**必須在任何正式發布前更換**，否則無法通過 App Store 審核（建置本身已產出此警告：`Your application still contains the default "com.example" bundle identifier.`），也可能與其他開發者的 App 衝突 | 決定最終 bundle id（通常為反向網域，如 `com.clientdomain.placeecho`），於 Xcode 專案與 `docs/RELEASE.md` 所述步驟中更新，並重新建置簽署 | 客戶決定命名，開發方執行 🔴 |
+| App icon／Launch image | **仍為 Flutter 預設佔位圖示。** 建置本次 IPA 時明確產出兩則警告：`App icon is set to the default placeholder icon.` 與 `Launch image is set to the default placeholder icon.`——這會阻擋正式 App Store 審核 | 客戶提供正式 App icon 與啟動畫面素材，開發方置入並重新建置 | 客戶提供素材，開發方執行 🔴 |
+| 簽署憑證（Signing certificate） | **已存在且已驗證可用。** `DEVELOPMENT_TEAM = 9KRJ83FMAF` 與 `CODE_SIGN_STYLE = Automatic`，對應簽署身分為 `Apple Distribution: Chia-hao Tai (9KRJ83FMAF)`；`flutter build ipa` 已用此身分成功簽署並經 `codesign -dv --verbose=2` 驗證（`TeamIdentifier=9KRJ83FMAF`，Authority chain 一路到 `Apple Root CA`）。**交接注意事項：** 因簽署方式為 `Automatic`，此次建置已在客戶的 Apple Developer team（`9KRJ83FMAF`）上**註冊了 App ID `com.example.placeEcho`，並核發了一份 `iOS Team Store Provisioning Profile: com.example.placeEcho`**——這是本次交付的副作用，客戶可能會想在改用正式 bundle id 後移除或更名這個佔位 App ID | 確認此憑證／team 的長期歸屬；決定是否移除或更名佔位 App ID | 客戶確認 |
+| Provisioning profile | **已存在，但綁定的是佔位 bundle id。** 目前的 `iOS Team Store Provisioning Profile: com.example.placeEcho` 是自動簽署時產生的 App Store distribution profile（entitlement `get-task-allow = false`，確認為正式發布用而非開發用），並非對應最終 bundle id 的版本 | 更換為正式 bundle id 後，`Automatic` 簽署會在下次建置時自動重新產生對應 profile | 同上 |
+| App Store Connect 上傳 | **尚未執行。** 簽署後的 IPA 從未上傳；僅缺 App Store Connect App 記錄與上傳憑證（見上方「App Store Connect」列），未曾嘗試猜測或略過 | 依 `docs/RELEASE.md` §1 步驟完成上傳 | 客戶／受託開發方 🔴 |
 | TestFlight 測試名單 | 不存在 | 依 `02_mvp_scope_v0.3.md` §1「八週前置條件」所列，客戶提供測試裝置與測試人員名單 | 客戶 |
 
 ## 4. Google Play
@@ -96,11 +98,12 @@
 在客戶或指定負責方完成以下項目前，本專案**無法**提交 App Store／Google Play
 正式審核，也無法讓 OTP 登入真正寄出 email：
 
-1. Apple Developer Program 帳號、App Store Connect、正式簽署憑證與
-   provisioning profile。
+1. App Store Connect 的 App 記錄與上傳憑證（Apple Developer Program 帳號與
+   正式簽署憑證本身已存在於本環境，見第 3 節）；App icon／Launch image 素材
+   需由佔位圖示替換。
 2. Google Play 開發人員帳號、正式 upload keystore 及其安全備份。
 3. iOS bundle identifier、Android package name 均需自 `com.example.*`
-   預設值更換為正式識別碼。
+   預設值更換為正式識別碼——本次交付產出的簽署 IPA 仍使用佔位識別碼。
 4. Supabase 正式專案（Local／Staging／Production）與其密碼、金鑰。
 5. SMTP 供應商與寄件人網域，OTP 才能真正寄信而非僅顯示於 App 內。
 6. 隱私權政策、使用者條款、社群規範的正式法律文字，取代目前的佔位文字。

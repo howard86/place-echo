@@ -16,9 +16,9 @@ need running to develop or demo the app.
   `cmdline-tools` + a JDK), for the Android target — `flutter doctor` should
   show a green Android toolchain line. Not required for iOS-only work.
 - No Supabase CLI, no Apple Developer account, and no signing identity are
-  needed for local development — see `docs/KNOWN_LIMITATIONS.md` for what
-  those gate (TestFlight builds, and a *client-owned-keystore* signed APK,
-  specifically).
+  needed for local development. They gate distribution only: uploading the
+  signed IPA to TestFlight, and producing a *client-owned-keystore* signed
+  APK. See `docs/RELEASE.md`.
 
 ## Run it
 

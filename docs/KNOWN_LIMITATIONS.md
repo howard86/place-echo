@@ -123,8 +123,29 @@ deployed.
 
 ## Builds / CI
 
-- **No iOS TestFlight build.** Requires an Apple Developer Program
-  membership and provisioning profile this environment doesn't have.
+- **A signed App Store distribution IPA now exists, but has not been
+  uploaded to TestFlight.** This machine has two valid code-signing
+  identities (`security find-identity -v -p codesigning`) — `Apple
+  Development: howard_tw@yahoo.com.tw (T48W5K7VC2)` and `Apple Distribution:
+  Chia-hao Tai (9KRJ83FMAF)` — so a paid Apple Developer Program membership
+  does exist here, under team `9KRJ83FMAF`, which `ios/Runner.xcodeproj/
+  project.pbxproj` already targets (`DEVELOPMENT_TEAM = 9KRJ83FMAF`,
+  `CODE_SIGN_STYLE = Automatic`). `flutter build ipa` succeeded, producing
+  archive `build/ios/archive/Runner.xcarchive` (179.2 MB) and exported IPA
+  `build/ios/ipa/place_echo.ipa` (21.9 MB), verified by `codesign -dv
+  --verbose=2` as signed by `Apple Distribution: Chia-hao Tai (9KRJ83FMAF)`
+  with an App Store distribution provisioning profile (`iOS Team Store
+  Provisioning Profile: com.example.placeEcho`, `get-task-allow = false`).
+  What is actually missing is the **upload step**: an App Store Connect app
+  record for the bundle id, plus credentials (an App Store Connect API key
+  + issuer id, or an app-specific password) — neither exists in this
+  environment. Two other blockers surfaced by the build itself and not yet
+  fixed: the bundle id is still the placeholder `com.example.placeEcho`,
+  and the app icon and launch image are still Flutter's default placeholder
+  assets — both would fail real App Store review. See `docs/RELEASE.md` §1
+  for the full account, including a side effect where this build's
+  automatic signing registered `com.example.placeEcho` as an App ID on the
+  client's Apple Developer team.
 - **A signed Android release APK now exists, built with a development
   keystore — not a client-owned one.** The Android toolchain (OpenJDK 21 +
   Android SDK, `flutter doctor` fully green including
