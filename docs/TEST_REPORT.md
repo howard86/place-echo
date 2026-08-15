@@ -65,7 +65,7 @@ Also covered: `已有版本審核中時，無法再建立第二個併發的待�
 | 超過數量、大小或不支援格式的圖片遭拒絕 | 圖片 › `第 6 張圖片被拒絕：tooManyImages`, `圖片位元組數超過上限：imageTooLarge`, `圖片長邊超過上限：validation`, `位元組不是 JPEG/PNG 簽章：unsupportedMediaType` | PASS (4 tests) |
 | 圖片保存路徑符合 ownership 規則 | 圖片 › `圖片儲存路徑以作者 user id 開頭（ownership-scoped）` | PASS |
 | 公開版本不使用未核准 staging 圖片 | 圖片 › `未核准版本的圖片是 staging，不會出現在公開故事；核准後才出現` | PASS |
-| 正規化圖片不保留 EXIF GPS | **No automated test.** `lib/features/stories/image_pipeline.dart` calls `resized.exif.clear()` and its doc comment states EXIF/GPS is stripped, but no unit or acceptance test decodes the normalised output and asserts the EXIF block (or GPS tags specifically) is actually absent. | **GAP — untested** |
+| 正規化圖片不保留 EXIF GPS | `test/image_pipeline_test.dart` — builds a JPEG genuinely carrying EXIF GPS, independently verifies the fixture has `hasGPSLatitude`/`hasGPSLongitude` before processing, then asserts the output has no GPS tags, empty EXIF, and no surviving APP1/Exif segment in the raw bytes (checked with a JPEG marker walker, not just the decoder's object model). Confirmed non-vacuous by mutation: disabling the strip fails the test. | Pass |
 
 ### 地圖
 
@@ -75,7 +75,7 @@ Also covered: `已有版本審核中時，無法再建立第二個併發的待�
 | 低 zoom 回傳 cluster features | 地圖 › `低 zoom 回傳 cluster feature；高 zoom 少量故事回傳個別 story features` | PASS |
 | 高 zoom 回傳 individual pins | Same test | PASS |
 | 超量時不靜默截斷造成錯誤 cluster count | 地圖 › `地圖不會靜默截斷：回傳數量在上限內，且 count 總和等於實際可見故事數` | PASS |
-| 快速拖曳後，舊請求不覆蓋新 viewport | **No automated test.** `lib/features/map/map_page.dart`'s `MapPageState` implements this with a monotonically increasing `_queryRequestSeq` (a response is discarded unless its captured sequence number still matches the latest at completion time), but no widget or integration test drives two rapid, out-of-order-completing viewport queries to verify the guard. | **GAP — untested** |
+| 快速拖曳後，舊請求不覆蓋新 viewport | `test/map_stale_query_test.dart` — widget test driving `MapPage` against a controllable backend: two overlapping viewport queries are resolved out of order (newer first, then the stale one with different data) and the map is asserted to show the newer result. A negative control resolves in normal order and asserts the latest result does apply, so the guard test cannot pass by updates never happening. | Pass |
 
 Also covered: `相同 viewport 重複查詢，cluster 中心點座標穩定` (PASS), `只有已發布、active、未刪除的故事出現在地圖上` (PASS).
 
@@ -126,9 +126,11 @@ explicitly does not cover.
 ```
 $ flutter test
 ...
-00:12 +48: All tests passed!
+00:12 +56: All tests passed!
 ```
-48 tests (unit + acceptance, `test/backend_test.dart` + `test/acceptance_test.dart`), 0 failures, ~12s.
+56 tests, 0 failures, ~12s — `test/backend_test.dart` and
+`test/acceptance_test.dart` (48), `test/image_pipeline_test.dart` (6) and
+`test/map_stale_query_test.dart` (2).
 
 ```
 $ xcrun simctl uninstall FD11B806-3298-4035-A1CB-0F24F5B179D4 com.example.placeEcho
@@ -195,19 +197,21 @@ Stated plainly, not softened:
   **no localisation testing beyond 繁體中文** — the app ships one locale by
   design (`02_mvp_scope_v0.3.md` §8), so there is nothing else to test
   against, but this has also not been separately verified.
-- **EXIF/GPS stripping is unverified by test** (§3, 圖片) — implemented, not
-  tested.
-- **Stale-viewport-query cancellation is unverified by test** (§3, 地圖) —
-  implemented, not tested.
-- **The Web Admin does not run today.** `flutter build web` compiles, but
-  the app throws on startup in a browser (`path_provider` and `Image.file`
-  have no web implementation) and shows an explanatory error screen instead
-  of the console (`77f05c7`, verified by serving `build/web` and loading
-  it). `02_mvp_scope_v0.3.md` §1 lists a Web Admin as its own deliverable;
-  today, moderation is only reachable through the iOS build. This is
-  distinct from the S1–S3 defect scale in §5 above — it is a whole delivery
-  target that isn't yet functional, not a flow-level defect within a working
-  build — and is called out separately here so it isn't missed.
+- **Image normalisation is tested on synthetic JPEGs only.** The EXIF test
+  builds its fixtures with the `image` package rather than using real camera
+  output, so real-world HEIC from an iPhone, unusual EXIF layouts, and
+  vendor-specific metadata blocks are not represented.
+- **The Web Admin runs, but over its own data.** The console now loads in a
+  browser and the moderation queue works (verified by serving `build/web`,
+  loading it, and reaching the 審核 queue as `admin@example.com` with zero
+  console errors). However the web build keeps an in-memory store seeded
+  fresh on each page load, so it shares no state with the iOS app or with
+  another browser tab, and nothing survives a reload. It demonstrates the
+  console's flows; it is not yet a real multi-client moderation tool. That
+  needs the Supabase backend behind both clients.
+- **No automated tests run against the web build.** Its verification was
+  manual browser checks, not a suite — there is no web equivalent of the
+  iOS integration run.
 - Further gaps (image cleanup on delete, server-side image re-verification,
   admin bootstrap being a hardcoded email, no CI) are catalogued in
   `docs/KNOWN_LIMITATIONS.md` and not repeated here.

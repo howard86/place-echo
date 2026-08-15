@@ -17,10 +17,13 @@ Future<ProcessedImage?> pickAndProcessImage({
   if (picked == null) return null;
 
   final bytes = await picked.readAsBytes();
-  return _process(bytes);
+  return processImageBytes(bytes);
 }
 
-ProcessedImage _process(Uint8List bytes) {
+/// Pure decode -> resize -> re-encode step, split out from
+/// [pickAndProcessImage] so it can be exercised directly in tests without a
+/// device photo picker.
+ProcessedImage processImageBytes(Uint8List bytes) {
   final decoded = img.decodeImage(bytes);
   if (decoded == null) {
     throw BackendException(
