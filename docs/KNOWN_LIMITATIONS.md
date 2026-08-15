@@ -1,0 +1,116 @@
+# Known limitations
+
+Written against the actual state of this repo, not the spec's target state.
+Where a limitation is a deliberate, documented MVP trade-off, that's noted;
+where it's just unfinished, that's noted too. Nothing here is store-ready or
+deployed.
+
+## Backend
+
+- **The app runs entirely on `LocalBackend`** (`lib/core/local_backend.dart`),
+  an on-device JSON file plus a plain folder of image files. There is no live
+  Supabase project. `supabase/migrations/` is the schema for a backend the
+  client does not yet talk to — see `docs/DEPLOYMENT.md` "Swapping the
+  Flutter client off LocalBackend" for the (unstarted) work that closes this
+  gap. `supabase_flutter` isn't even in `pubspec.yaml` yet.
+- **The SQL migrations were never run.** No Postgres instance was available
+  to test against; the four files were hand-reviewed for syntax and ordering
+  only. See `supabase/README.md` "What wasn't verified" for the specific
+  untested pieces (the GiST index's actual query plan, every RLS policy, the
+  `place_echo.skip_story_cleanup` trigger-suppression technique).
+- **In-memory linear scans, sized for the UAT ceiling, not beyond it.**
+  `LocalBackend` keeps every table as a `Map`/`List` in process memory and
+  does `O(n)` filtering for every query (see the `ponytail:` comment at the
+  top of `local_backend.dart`). Fine up to the 5,000-published-story / 500
+  Web-admin-user ceiling `02_mvp_scope_v0.3.md` §8 assumes; the Postgres
+  schema (with its GiST/btree indexes) is the intended answer past that, but
+  since it's never been run, its actual performance at that scale is
+  unverified too — the `EXPLAIN (ANALYZE, BUFFERS)` step
+  `03_technical_architecture.md` §4 calls for hasn't happened.
+- **`removeImage` never deletes the underlying file/object** — only the
+  metadata row. This is true of `LocalBackend.removeImage` today (files pile
+  up in the local `media/` folder) and was ported as-is into the Storage
+  design (`supabase/migrations/0004_storage.sql`'s comment on
+  `story_media_delete_owner`). Orphaned objects accumulate either way; there
+  is no garbage collection or lifecycle policy for either.
+- **No server-side re-verification of uploaded image bytes in the Postgres
+  design.** `LocalBackend.addImage` checks the actual file signature
+  (`_isJpegOrPng`) against the bytes it's holding. A Postgres-backed
+  implementation can only validate the `story_images` metadata row
+  (dimensions, byte size, MIME) via CHECK constraints
+  (`supabase/migrations/0001_schema.sql`) — nothing re-opens the uploaded
+  Storage object server-side to confirm those numbers are true, or that the
+  file is really a JPEG. Closing this gap needs an Edge Function or Storage
+  webhook, which is explicitly out of scope per
+  `03_technical_architecture.md` §6 ("以下不應默認包含於基礎 MVP: 高保證
+  server-side media sanitization").
+
+## Auth
+
+- **OTP codes are shown in-app, not emailed.** No SMTP account is in scope
+  (`BRIEF.md`); `LocalBackend.requestOtp` returns the code directly and
+  `lib/features/auth/sign_in_page.dart` displays it. This is the frozen MVP
+  baseline, not a bug — but it means the current build cannot demonstrate
+  real email delivery to anyone. Wiring a real SMTP provider through
+  Supabase Auth is a `docs/DEPLOYMENT.md` step that hasn't happened because
+  no Supabase project exists yet.
+- **The admin bootstrap is a hardcoded email address**
+  (`admin@example.com`, both in `LocalBackend._seedAdminEmail` and in
+  `handle_new_user()` in `supabase/migrations/0001_schema.sql`). There is no
+  UI or RPC to promote another account to admin — see the note in
+  `0002_rls.sql`'s header ("there is no 'become admin' RPC in this schema").
+  Changing who is admin means editing and re-running a migration.
+
+## Map / location
+
+- **OSM raster tiles + Nominatim, not Google Maps/Places** (`BRIEF.md`
+  "Frozen third-party decisions"). No API key or billing account, but also
+  no Places-quality autocomplete, no satellite/terrain layers, and Nominatim
+  is a shared public service with its own rate limits and usage policy — see
+  `.env.example`'s `NOMINATIM_USER_AGENT` requirement.
+- **No device geolocation package.** `pubspec.yaml` has no `geolocator` (or
+  equivalent); the map's "回到初始位置" button
+  (`lib/features/map/map_page.dart`) resets the camera to a fixed default
+  view, it does not read the device's actual GPS position. §4 App 功能範圍's
+  "目前位置" in `02_mvp_scope_v0.3.md` is not implemented as a real
+  location fix.
+
+## Web Admin
+
+- **No separate Web Admin build.** `02_mvp_scope_v0.3.md` §1 calls for "一套
+  最小化 Flutter Web 管理端" as its own deliverable. What exists is a single
+  shared Flutter codebase (`lib/shell.dart`) where the 審核 tab is reachable
+  on whatever platform the app is compiled for, including `flutter run -d
+  chrome` — there is no purpose-built, admin-only web entry point, layout,
+  or access gate distinct from the mobile app shell.
+
+## Builds / CI
+
+- **No iOS TestFlight build, no Android signed release APK.** Both require
+  accounts and credentials this environment doesn't have — an Apple
+  Developer Program membership and provisioning profile for TestFlight, a
+  signing keystore for Android. `docs/SETUP.md` covers running on the iOS
+  Simulator only, which needs neither.
+- **No CI pipeline.** `03_technical_architecture.md` §9 calls for CI running
+  lint/test/migration validation; none exists in this repo.
+- **No test report.** `04_delivery_and_acceptance.md` §6 lists a test report
+  among the deliverables; none of the acceptance criteria in §4 of that same
+  document have been exercised against a running system (Postgres or
+  Flutter) — see `supabase/README.md` "What wasn't verified" for the backend
+  half specifically.
+
+## Observability
+
+- **No crash reporting.** `03_technical_architecture.md` §1/§10 lists a
+  crash reporting integration as part of the stack, owned by the client at
+  handover. Nothing is wired up, and no such account exists.
+- **No structured logging or monitoring** beyond whatever Supabase's own
+  dashboard would show once a project exists — there is no project yet.
+
+## Scope explicitly frozen out (not gaps — see `02_mvp_scope_v0.3.md` §6)
+
+Comments, likes, follows, DMs, push notifications, AI moderation/OCR,
+offline editing, navigation, full-text search, multi-language, a public SEO
+web map, store listing work, BI dashboards, bulk export, historical data
+import, and any formal SLA/on-call/RPO/RTO commitment are all out of scope by
+design, not oversights.
