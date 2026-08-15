@@ -21,10 +21,15 @@ class MapPage extends StatefulWidget {
   const MapPage({super.key});
 
   @override
-  State<MapPage> createState() => _MapPageState();
+  State<MapPage> createState() => MapPageState();
 }
 
-class _MapPageState extends State<MapPage> {
+class MapPageState extends State<MapPage> {
+  /// Re-runs the viewport query. The map only queries on camera movement, so
+  /// returning to the tab after content changed elsewhere (an approval, a new
+  /// submission) would otherwise show a stale viewport until the user panned.
+  void refresh() => _runQuery();
+
   final MapController _mapController = MapController();
   Timer? _debounce;
 
