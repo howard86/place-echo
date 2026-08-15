@@ -52,7 +52,9 @@ class _StoryManagementTabState extends State<StoryManagementTab> {
     return rows;
   }
 
-  void _reload() => setState(() => _future = _fetch());
+  void _reload() => setState(() {
+    _future = _fetch();
+  });
 
   Future<void> _suspend(BuildContext context, ModerationItem item) async {
     final backend = AppState.read(context).backend;

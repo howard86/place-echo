@@ -52,7 +52,9 @@ class _UsersAuditTabState extends State<UsersAuditTab> {
     return (authors: authors, actions: actions);
   }
 
-  void _reload() => setState(() => _future = _fetch());
+  void _reload() => setState(() {
+    _future = _fetch();
+  });
 
   Future<void> _suspend(BuildContext context, Profile user) async {
     final backend = AppState.read(context).backend;

@@ -35,7 +35,9 @@ class _ReportsTabState extends State<ReportsTab> {
     return backend.listReports(status: _status);
   }
 
-  void _reload() => setState(() => _future = _fetch());
+  void _reload() => setState(() {
+    _future = _fetch();
+  });
 
   void _setStatus(ReportStatus status) {
     if (status == _status) return;

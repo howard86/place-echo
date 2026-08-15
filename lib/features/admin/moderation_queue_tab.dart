@@ -31,7 +31,9 @@ class _ModerationQueueTabState extends State<ModerationQueueTab> {
     return backend.listModerationQueue(status: _status);
   }
 
-  void _reload() => setState(() => _future = _fetch());
+  void _reload() => setState(() {
+    _future = _fetch();
+  });
 
   void _setStatus(ModerationStatus status) {
     if (status == _status) return;

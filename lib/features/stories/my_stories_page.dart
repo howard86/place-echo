@@ -21,7 +21,9 @@ class _MyStoriesPageState extends State<MyStoriesPage> {
 
   void _reload() {
     final backend = AppState.read(context).backend;
-    setState(() => _future = backend.listMyStories());
+    setState(() {
+      _future = backend.listMyStories();
+    });
   }
 
   Future<void> _signIn() async {
