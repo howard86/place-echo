@@ -15,8 +15,11 @@ import 'models.dart';
 /// an audit row. The equivalent Postgres RLS policies and RPCs live in
 /// `supabase/migrations/` and are asserted by the same acceptance list.
 ///
-/// ponytail: whole dataset in memory, linear scans, one JSON file. Fine to the
-/// 5,000-story UAT ceiling in spec §02.8; swap in the Postgres backend past it.
+/// ponytail: whole dataset in memory, linear scans, one JSON file. Map reads
+/// stay fast to the 5,000-story UAT ceiling in spec §02.8, but every mutation
+/// rewrites the entire file, so bulk writes are O(n²) — measurable when the
+/// acceptance suite seeds hundreds of stories, irrelevant at real per-user
+/// authoring rates. Swap in the Postgres backend rather than optimising this.
 class LocalBackend implements Backend {
   LocalBackend._(this._dataFile, this._mediaDir);
 
