@@ -12,8 +12,9 @@ Future<void> main() async {
     await state.refresh();
     runApp(PlaceEchoApp(state: state));
   } on Object catch (error) {
-    // LocalBackend needs a filesystem, which the web target does not have.
-    // Say so instead of leaving a blank page — see docs/KNOWN_LIMITATIONS.md.
+    // Should not happen on any supported platform (native storage opens via
+    // path_provider; web keeps its store in memory), but if it ever does,
+    // say so instead of leaving a blank page — see docs/KNOWN_LIMITATIONS.md.
     runApp(BackendUnavailableApp(error: error));
   }
 }
@@ -47,8 +48,7 @@ class BackendUnavailableApp extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    '本版本的資料層需要本機檔案系統，因此僅能在 iOS 或 Android 上執行。'
-                    'Web 管理端需改接 Supabase 後端才能使用。',
+                    '資料儲存初始化失敗，請重新整理頁面或重新啟動應用程式後再試一次。',
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),

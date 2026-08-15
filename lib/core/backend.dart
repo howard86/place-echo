@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:flutter/painting.dart';
+
 import 'models.dart';
 
 /// Frozen capacity/validation limits (spec §02.8 初始容量假設, §03.6 圖片).
@@ -177,6 +179,7 @@ abstract class Backend {
   Future<AccountDeletionRequest> requestAccountDeletion();
   Future<AccountDeletionRequest?> myDeletionRequest();
 
-  /// Absolute path for a stored image, for rendering.
-  String resolveMediaPath(String storagePath);
+  /// Image provider for a stored image, for rendering. `FileImage` on native
+  /// platforms; `MemoryImage` on web, which has no filesystem to read from.
+  ImageProvider imageFor(String storagePath);
 }

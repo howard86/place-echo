@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/painting.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'backend.dart';
@@ -21,10 +24,9 @@ import 'models.dart';
 /// acceptance suite seeds hundreds of stories, irrelevant at real per-user
 /// authoring rates. Swap in the Postgres backend rather than optimising this.
 class LocalBackend implements Backend {
-  LocalBackend._(this._dataFile, this._mediaDir);
+  LocalBackend._(this._store);
 
-  final File _dataFile;
-  final Directory _mediaDir;
+  final _LocalStore _store;
 
   final Map<String, Profile> _profiles = {};
   final Map<String, Story> _stories = {};
@@ -44,11 +46,11 @@ class LocalBackend implements Backend {
   @override
   Session? get currentSession => _session;
 
+  /// On web there is no filesystem, so the store is in-memory and reseeded
+  /// on every load — see [_WebStore] and `docs/KNOWN_LIMITATIONS.md`.
   static Future<LocalBackend> open({Directory? root}) async {
-    final dir = root ?? await getApplicationDocumentsDirectory();
-    final media = Directory('${dir.path}/media');
-    if (!media.existsSync()) media.createSync(recursive: true);
-    final backend = LocalBackend._(File('${dir.path}/place_echo.json'), media);
+    final store = kIsWeb ? _WebStore() : await _NativeStore.open(root);
+    final backend = LocalBackend._(store);
     await backend._load();
     return backend;
   }
@@ -58,13 +60,14 @@ class LocalBackend implements Backend {
   // -------------------------------------------------------------------------
 
   Future<void> _load() async {
-    if (!_dataFile.existsSync()) {
+    final raw = await _store.readData();
+    if (raw == null) {
       _seed();
       await _save();
       return;
     }
     try {
-      final j = jsonDecode(await _dataFile.readAsString()) as Map<String, dynamic>;
+      final j = jsonDecode(raw) as Map<String, dynamic>;
       for (final e in (j['profiles'] as List? ?? [])) {
         final p = Profile.fromJson(e as Map<String, dynamic>);
         _profiles[p.id] = p;
@@ -106,7 +109,7 @@ class LocalBackend implements Backend {
   }
 
   Future<void> _save() async {
-    await _dataFile.writeAsString(jsonEncode({
+    await _store.writeData(jsonEncode({
       'profiles': _profiles.values.map((e) => e.toJson()).toList(),
       'stories': _stories.values.map((e) => e.toJson()).toList(),
       'revisions': _revisions.values.map((e) => e.toJson()).toList(),
@@ -659,9 +662,7 @@ class LocalBackend implements Backend {
     final imageId = newId();
     // Non-overwritable, ownership-scoped path (spec §03.6).
     final storagePath = '${me.id}/${rev.storyId}/${rev.id}/$imageId.jpg';
-    final file = File('${_mediaDir.path}/$storagePath');
-    file.parent.createSync(recursive: true);
-    await file.writeAsBytes(image.bytes);
+    await _store.writeImage(storagePath, image.bytes);
 
     final record = StoryImage(
       id: imageId,
@@ -1042,7 +1043,7 @@ class LocalBackend implements Backend {
   }
 
   @override
-  String resolveMediaPath(String storagePath) => '${_mediaDir.path}/$storagePath';
+  ImageProvider imageFor(String storagePath) => _store.imageFor(storagePath);
 
   // -------------------------------------------------------------------------
   // seed — demo content so the map, queue and admin views are not empty on a
@@ -1141,4 +1142,82 @@ class _Pin {
 
   final Story story;
   final StoryRevision rev;
+}
+
+// -----------------------------------------------------------------------------
+// storage — split by platform so [LocalBackend] itself stays platform-neutral.
+// -----------------------------------------------------------------------------
+
+/// Where [LocalBackend] keeps its serialized state and image bytes.
+abstract class _LocalStore {
+  /// The raw JSON document, or `null` if there is nothing to load (fresh
+  /// install on native; always on web — see [_WebStore]).
+  Future<String?> readData();
+
+  Future<void> writeData(String json);
+
+  Future<void> writeImage(String storagePath, Uint8List bytes);
+
+  /// Provider for a previously-written image. Must not throw for an unknown
+  /// path — callers (`StoredImage`) rely on the provider failing to *load*
+  /// asynchronously so their `errorBuilder` fallback fires.
+  ImageProvider imageFor(String storagePath);
+}
+
+/// Native (iOS/Android/desktop) store: a JSON file plus a `media/` folder of
+/// image files under the app's documents directory.
+class _NativeStore implements _LocalStore {
+  _NativeStore(this._dataFile, this._mediaDir);
+
+  final File _dataFile;
+  final Directory _mediaDir;
+
+  static Future<_NativeStore> open(Directory? root) async {
+    final dir = root ?? await getApplicationDocumentsDirectory();
+    final media = Directory('${dir.path}/media');
+    if (!media.existsSync()) media.createSync(recursive: true);
+    return _NativeStore(File('${dir.path}/place_echo.json'), media);
+  }
+
+  @override
+  Future<String?> readData() async {
+    if (!_dataFile.existsSync()) return null;
+    return _dataFile.readAsString();
+  }
+
+  @override
+  Future<void> writeData(String json) => _dataFile.writeAsString(json);
+
+  @override
+  Future<void> writeImage(String storagePath, Uint8List bytes) async {
+    final file = File('${_mediaDir.path}/$storagePath');
+    file.parent.createSync(recursive: true);
+    await file.writeAsBytes(bytes);
+  }
+
+  @override
+  ImageProvider imageFor(String storagePath) =>
+      FileImage(File('${_mediaDir.path}/$storagePath'));
+}
+
+/// Web store: everything lives in memory for the life of the tab. There is
+/// no filesystem, so nothing survives a reload — `LocalBackend._load` reseeds
+/// every time, which is the documented, expected behaviour on web.
+class _WebStore implements _LocalStore {
+  final Map<String, Uint8List> _images = {};
+
+  @override
+  Future<String?> readData() async => null;
+
+  @override
+  Future<void> writeData(String json) async {}
+
+  @override
+  Future<void> writeImage(String storagePath, Uint8List bytes) async {
+    _images[storagePath] = bytes;
+  }
+
+  @override
+  ImageProvider imageFor(String storagePath) =>
+      MemoryImage(_images[storagePath] ?? Uint8List(0));
 }

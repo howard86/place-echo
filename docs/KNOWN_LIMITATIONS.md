@@ -8,8 +8,10 @@ deployed.
 ## Backend
 
 - **The app runs entirely on `LocalBackend`** (`lib/core/local_backend.dart`),
-  an on-device JSON file plus a plain folder of image files. There is no live
-  Supabase project. `supabase/migrations/` is the schema for a backend the
+  which persists to an on-device JSON file plus a plain folder of image files
+  on iOS/Android, and to an in-memory store on web (see "Web Admin" below —
+  web has no filesystem, so nothing survives a page reload there). There is
+  no live Supabase project. `supabase/migrations/` is the schema for a backend the
   client does not yet talk to — see `docs/DEPLOYMENT.md` "Swapping the
   Flutter client off LocalBackend" for the (unstarted) work that closes this
   gap. `supabase_flutter` isn't even in `pubspec.yaml` yet.
@@ -89,24 +91,35 @@ deployed.
 
 ## Web Admin
 
-- **The Web Admin does not run today.** `02_mvp_scope_v0.3.md` §1 calls for
-  "一套最小化 Flutter Web 管理端" as its own deliverable. `flutter build web`
-  compiles successfully, but the app throws on startup in a browser and
-  renders an explanatory error screen instead of the console: `LocalBackend`
-  stores its data through `path_provider`, which has no web implementation,
-  and renders images with `Image.file`, which web does not support either.
-  Verified by serving `build/web` and loading it — not assumed.
+- **The Web Admin now runs.** `02_mvp_scope_v0.3.md` §1 calls for "一套最小化
+  Flutter Web 管理端" as its own deliverable. `LocalBackend`'s persistence is
+  now split behind a small storage abstraction (`lib/core/local_backend.dart`,
+  `_NativeStore` / `_WebStore`), selected via `kIsWeb`: native keeps the
+  original JSON file + `media/` folder under the documents directory; web
+  keeps everything in memory instead — a `Map` of the same JSON-shaped state
+  and a `Map<String, Uint8List>` of image bytes. Image rendering no longer
+  goes through a filesystem path at all: `Backend.imageFor(String) ->
+  ImageProvider` (`FileImage` on native, `MemoryImage` on web) replaced
+  `resolveMediaPath`, and `StoredImage` (`lib/core/ui.dart`) renders through
+  that provider. Verified by building `flutter build web`, serving
+  `build/web`, and loading it in a real browser: no console errors, the map
+  renders with its 8 seeded stories, and signing in as `admin@example.com`
+  (OTP shown in-app) reaches the 審核 tab, where the moderation queue lists
+  the seeded pending story「信義計畫區還是稻田的時候」— not assumed.
 
-  This is a consequence of the local backend, not of the admin UI: the admin
-  screens themselves are platform-neutral and width-constrained for desktop
-  (`lib/features/admin/admin_common.dart`). The web console becomes reachable
-  once a `Backend` implementation backed by Supabase replaces `LocalBackend`,
-  since that one stores nothing on the local filesystem. Until then, moderate
-  from the iOS build.
+  **What this is not**: the web build's in-memory store is its own, separate
+  dataset, seeded fresh on every page load. It is **not shared** with the
+  mobile app or with any other browser tab/session — there is no server
+  behind either client yet. So this is a UI/flow demonstration of the admin
+  console running in a browser, not a real multi-client moderation tool:
+  actions taken in the web console do not affect what the iOS app (or any
+  other web session) sees, and nothing persists across a page reload. That
+  gap closes only once a real `Backend` implementation (Supabase) replaces
+  `LocalBackend` for both platforms.
 
-- **No separate admin-only web entry point.** Even once the above is fixed,
-  the 審核 tab lives in the same shell as the mobile app; there is no distinct
-  admin bundle, route, or access gate.
+- **No separate admin-only web entry point.** The 審核 tab lives in the same
+  shell as the mobile app; there is no distinct admin bundle, route, or
+  access gate.
 
 ## Builds / CI
 

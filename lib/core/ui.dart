@@ -209,9 +209,8 @@ class StoredImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final file = File(backend.resolveMediaPath(storagePath));
-    return Image.file(
-      file,
+    return Image(
+      image: backend.imageFor(storagePath),
       width: width,
       height: height,
       fit: fit,
