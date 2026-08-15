@@ -59,3 +59,30 @@ Local state is a single JSON file plus a `media/` folder next to it, both
 under the app's documents directory. Deleting the app from the
 simulator/device (or deleting that file directly) resets everything on next
 launch, including re-seeding the demo content and both accounts.
+
+## Tests
+
+Two suites, both run against the real `LocalBackend` — no mocks.
+
+```sh
+# Unit + acceptance suite (48 tests, ~15s), keyed to 04_delivery_and_acceptance.md §4
+flutter test
+
+# On-device acceptance flows (6 flows), against a booted iOS simulator
+xcrun simctl uninstall <UDID> com.example.placeEcho   # reset seeded state first
+flutter test integration_test/app_test.dart -d <UDID>
+```
+
+The uninstall matters: `LocalBackend` only seeds demo content when its JSON
+file is absent, so a leftover store from a previous run makes the counts the
+integration tests assert on wrong.
+
+`flutter test` alone will not catch UI-lifecycle defects — the `setState`
+and tab-index bugs fixed in this repo were only reachable by driving the real
+app. Run both.
+
+## Supabase migrations
+
+The migrations are executable and have been run; `supabase/README.md` has the
+container-based reproduction steps and the list of what is and is not
+verified.
