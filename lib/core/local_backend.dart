@@ -1102,7 +1102,10 @@ class LocalBackend implements Backend {
     // One story waiting in the moderation queue so the admin view has work.
     final pendingStory =
         Story(id: newId(), authorId: author.id, createdAt: DateTime.now());
-    final pendingBlur = _blur(25.0330, 121.5654, LocationPrecision.approximate);
+    // Kept comfortably inside the default camera viewport: at 121.5654 the
+    // blurred pin landed within 4e-6 degrees of the initial east edge, so it
+    // flickered in and out of the launch view.
+    final pendingBlur = _blur(25.0330, 121.5580, LocationPrecision.approximate);
     final pendingRev = StoryRevision(
       id: newId(),
       storyId: pendingStory.id,
@@ -1114,7 +1117,7 @@ class LocalBackend implements Backend {
       eraText: '1972 年',
       locationName: '信義區',
       exactLat: 25.0330,
-      exactLng: 121.5654,
+      exactLng: 121.5580,
       publicLat: pendingBlur.$1,
       publicLng: pendingBlur.$2,
       moderationStatus: ModerationStatus.pending,
