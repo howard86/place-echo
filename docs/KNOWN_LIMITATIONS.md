@@ -89,12 +89,24 @@ deployed.
 
 ## Web Admin
 
-- **No separate Web Admin build.** `02_mvp_scope_v0.3.md` §1 calls for "一套
-  最小化 Flutter Web 管理端" as its own deliverable. What exists is a single
-  shared Flutter codebase (`lib/shell.dart`) where the 審核 tab is reachable
-  on whatever platform the app is compiled for, including `flutter run -d
-  chrome` — there is no purpose-built, admin-only web entry point, layout,
-  or access gate distinct from the mobile app shell.
+- **The Web Admin does not run today.** `02_mvp_scope_v0.3.md` §1 calls for
+  "一套最小化 Flutter Web 管理端" as its own deliverable. `flutter build web`
+  compiles successfully, but the app throws on startup in a browser and
+  renders an explanatory error screen instead of the console: `LocalBackend`
+  stores its data through `path_provider`, which has no web implementation,
+  and renders images with `Image.file`, which web does not support either.
+  Verified by serving `build/web` and loading it — not assumed.
+
+  This is a consequence of the local backend, not of the admin UI: the admin
+  screens themselves are platform-neutral and width-constrained for desktop
+  (`lib/features/admin/admin_common.dart`). The web console becomes reachable
+  once a `Backend` implementation backed by Supabase replaces `LocalBackend`,
+  since that one stores nothing on the local filesystem. Until then, moderate
+  from the iOS build.
+
+- **No separate admin-only web entry point.** Even once the above is fixed,
+  the 審核 tab lives in the same shell as the mobile app; there is no distinct
+  admin bundle, route, or access gate.
 
 ## Builds / CI
 
