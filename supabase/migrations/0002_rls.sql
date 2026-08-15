@@ -174,13 +174,38 @@ create policy story_revisions_select on public.story_revisions
   for select to authenticated
   using (created_by = auth.uid() or public.is_admin());
 
+-- Ownership check factored into a function (rather than an inline EXISTS,
+-- like the rest of this file's policies) because it must be VOLATILE, not
+-- STABLE: trg_story_revisions_before_insert (0001_schema.sql) creates the
+-- parent stories row inside the SAME statement, as a BEFORE ROW trigger, for
+-- a brand-new story (story_id was NULL on entry). An inline EXISTS — or a
+-- STABLE function, which the planner is free to evaluate against the same
+-- snapshot as the surrounding query — runs against the snapshot taken at
+-- the start of the INSERT, before that nested insert happened, and so never
+-- sees the just-created story; a VOLATILE function gets its own fresh
+-- snapshot per PL/pgSQL statement and does.
+create or replace function public.is_story_owner(p_story_id uuid)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  return exists (
+    select 1 from public.stories s where s.id = p_story_id and s.author_id = auth.uid()
+  );
+end;
+$$;
+revoke execute on function public.is_story_owner(uuid) from public;
+grant execute on function public.is_story_owner(uuid) to authenticated;
+
 create policy story_revisions_insert on public.story_revisions
   for insert to authenticated
   with check (
     created_by = auth.uid()
     and moderation_status = 'draft'
     and public.is_active_profile()
-    and exists (select 1 from public.stories s where s.id = story_id and s.author_id = auth.uid())
+    and public.is_story_owner(story_id)
   );
 
 -- Editable only in draft — LocalBackend.updateDraft's `rev.isEditable` gate.

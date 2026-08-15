@@ -13,11 +13,23 @@ deployed.
   client does not yet talk to — see `docs/DEPLOYMENT.md` "Swapping the
   Flutter client off LocalBackend" for the (unstarted) work that closes this
   gap. `supabase_flutter` isn't even in `pubspec.yaml` yet.
-- **The SQL migrations were never run.** No Postgres instance was available
-  to test against; the four files were hand-reviewed for syntax and ordering
-  only. See `supabase/README.md` "What wasn't verified" for the specific
-  untested pieces (the GiST index's actual query plan, every RLS policy, the
-  `place_echo.skip_story_cleanup` trigger-suppression technique).
+- **The SQL migrations now load clean against a real PostGIS Postgres**
+  (`postgis/postgis:16-3.4` in Docker) and a smoke test
+  (`supabase/test/01_smoke.sql`) exercises the spec's headline moderation
+  semantics against it: submit → approve moves
+  `stories.current_published_revision_id`; a second revision that gets
+  *rejected* leaves that pointer on the first, approved revision;
+  `moderation_actions` gets an audit row for each; `map_features` returns
+  the published story for a sane viewport and raises for a bad zoom or an
+  over-large bbox; `blur_location` is deterministic. Two real defects
+  surfaced and were fixed — see `supabase/README.md` "What's now verified"
+  for both, with the exact errors. This was never a live Supabase project —
+  see `supabase/test/00_prelude.sql`'s header for the hand-built stand-in
+  scaffolding (roles, `auth.users`, `auth.uid()`, `storage.buckets`/
+  `storage.objects`) that made the run possible — so real Supabase Auth/
+  Storage integration, the full RLS policy matrix under actual JWT-carried
+  roles, and query plans at scale are still unverified. See
+  `supabase/README.md` "What wasn't verified" for the specifics.
 - **In-memory linear scans, sized for the UAT ceiling, not beyond it.**
   `LocalBackend` keeps every table as a `Map`/`List` in process memory and
   does `O(n)` filtering for every query (see the `ponytail:` comment at the

@@ -7,12 +7,38 @@ same `Backend` interface. This directory is the migration set for the real
 backend the client will eventually be pointed at; see `docs/DEPLOYMENT.md` for
 what that switch involves.
 
-No Postgres instance was run to produce these files — there is no live
-Supabase project in this environment. They were written and re-read for
-syntax/ordering by hand against `lib/core/local_backend.dart` as the source of
-truth, not verified against a running database. Run them against a real
-project (`supabase db push`, see `docs/DEPLOYMENT.md`) before trusting them
-further, and treat the first real run as the actual test.
+There is still no live Supabase project in this environment, but these four
+files have now been run end to end against a real `postgis/postgis:16-3.4`
+Postgres in Docker — see `supabase/test/`:
+
+- `supabase/test/00_prelude.sql` — a **test-harness-only** script (loudly
+  marked as such in its own header) that hand-builds the slice of Supabase
+  platform scaffolding these migrations assume exists: the `anon`/
+  `authenticated`/`service_role`/`supabase_auth_admin` roles, a minimal
+  `auth` schema (`auth.users`, `auth.uid()` reading a test-set GUC instead of
+  a verified JWT), and a minimal `storage` schema (`storage.buckets`,
+  `storage.objects`, `storage.foldername()`). A real Supabase project
+  provides all of this itself; never run this file against one.
+- `supabase/test/01_smoke.sql` — asserts the spec's headline moderation
+  semantics against the loaded schema (see "What's now verified" below).
+
+Reproduce with:
+
+```
+docker run --rm -d --name place_echo_pg -e POSTGRES_PASSWORD=postgres \
+  -p 55432:5432 postgis/postgis:16-3.4
+psql -h localhost -p 55432 -U postgres -f supabase/test/00_prelude.sql
+psql -h localhost -p 55432 -U postgres -f supabase/migrations/0001_schema.sql
+psql -h localhost -p 55432 -U postgres -f supabase/migrations/0002_rls.sql
+psql -h localhost -p 55432 -U postgres -f supabase/migrations/0003_rpc.sql
+psql -h localhost -p 55432 -U postgres -f supabase/migrations/0004_storage.sql
+psql -h localhost -p 55432 -U postgres -f supabase/test/01_smoke.sql
+```
+
+Still run these against a real project (`supabase db push`, see
+`docs/DEPLOYMENT.md`) before trusting them for production — this harness is
+not a substitute for the real Supabase Auth/Storage stack, see "What wasn't
+verified" below.
 
 ## Migrations, in order
 
@@ -73,20 +99,77 @@ instead of a tailored `BackendException` — that mapping is a client-side
 responsibility, not something this SQL can do on its own. See
 `docs/DEPLOYMENT.md`.
 
-## What wasn't verified
+## What's now verified
 
-- No local Supabase stack was started, so no migration in this set has
-  actually executed. `EXPLAIN (ANALYZE, BUFFERS)` against the GiST index on
-  `story_revisions.public_location`, mentioned in
-  `03_technical_architecture.md` §4, hasn't been run — do that in week 1 of
-  a real build against representative data volume.
-- RLS policy behaviour (`0002_rls.sql`) was reasoned through, not exercised —
-  before this ships, write the integration test suite
-  `04_delivery_and_acceptance.md` §3 asks for ("Supabase local-stack
-  integration tests": migrations, RLS policy matrix, Storage policies,
-  viewport/cluster RPC, moderation transaction, audit log, suspend
-  enforcement, account deletion) against an actual `supabase start` instance.
+All four migrations load clean, in order, on a fresh `postgis/postgis:16-3.4`
+container (behind `supabase/test/00_prelude.sql`'s stand-in scaffolding), and
+`supabase/test/01_smoke.sql` passes against that loaded schema, asserting:
+
+- `submit_revision` → `approve_revision` moves
+  `stories.current_published_revision_id` onto the approved revision, flips
+  its `moderation_status`, and writes one `moderation_actions` row
+  (actor/action/target/reason).
+- A second revision on that story, submitted then **rejected**, leaves
+  `current_published_revision_id` on the *first* (approved) revision
+  untouched — the spec's headline "a rejected edit must leave the live
+  version standing" — and rejection writes its own `moderation_actions` row.
+- `map_features` returns the published story for a sane viewport+zoom, and
+  raises `INVALID_ZOOM`/`BOUNDS_TOO_LARGE` for an out-of-range zoom and an
+  over-large bbox respectively.
+- `blur_location` is stable: the same input point produces the identical
+  output point across two calls.
+
+Two real defects surfaced running this for the first time and were fixed in
+the migration files (not just the test harness):
+
+- **`handle_new_user()` (0001_schema.sql)**: `case when ... then 'admin' else
+  'user' end` assigned into the `public.profiles.role` enum column failed
+  with `column "role" is of type public.user_role but expression is of type
+  text` — a `CASE` whose branches are both untyped string literals resolves
+  to `text`, and Postgres does not implicitly cast a `text`-typed expression
+  (as opposed to a bare untyped literal) to an enum on assignment. Fixed by
+  casting the `CASE` result explicitly: `... end::public.user_role`.
+- **`story_revisions_insert` policy (0002_rls.sql)**: inserting a *brand-new*
+  story's first revision (`story_id = null`) failed RLS with `new row
+  violates row-level security policy for table "story_revisions"`, even
+  though the caller unambiguously owned the story the `BEFORE INSERT`
+  trigger (`trg_story_revisions_before_insert`, 0001_schema.sql) had just
+  created for them in the same statement. Root cause: the policy's `exists
+  (select 1 from public.stories s where s.id = story_id and s.author_id =
+  auth.uid())` ran against the snapshot taken at the *start* of the INSERT
+  statement — before the nested `insert into public.stories` the trigger
+  performs — so it never saw the just-created row. Fixed by moving the check
+  into a new `public.is_story_owner(uuid)` helper function that is
+  deliberately `language plpgsql`, **not** `stable`: a `stable`-marked (or
+  inline) check is eligible for evaluation against that same stale snapshot,
+  while a plain volatile PL/pgSQL function gets a fresh snapshot per
+  statement it executes and so sees the trigger's own prior write within the
+  same transaction. This is a general Postgres RLS + same-statement-trigger
+  gotcha, not specific to this schema — worth remembering if another policy
+  here ever needs to see a row a `BEFORE INSERT` trigger just created.
+
+## What still isn't verified
+
+- **No real Supabase Auth or Storage integration.** `supabase/test/00_prelude.sql`
+  fakes `auth.users`/`auth.uid()`/`storage.buckets`/`storage.objects` by
+  hand for this test only; `auth.uid()` there reads a GUC a test sets
+  directly, not a verified JWT, and there is no real Storage API behind
+  `storage.objects`. None of that stands in for a real Supabase project.
+- **The RLS policy matrix under actual JWT-carried roles.** The smoke test
+  simulates `auth.uid()`/role switching well enough to exercise
+  `story_revisions_insert` and friends, but it does not attempt the full
+  matrix in `0002_rls.sql`'s header comment (every table × role × operation
+  combination, including the negative cases — e.g. that a suspended user or
+  a non-admin really is denied) against real PostgREST-issued JWTs.
+- **Query plans and index behaviour at scale.** `EXPLAIN (ANALYZE, BUFFERS)`
+  against the GiST index on `story_revisions.public_location`
+  (`03_technical_architecture.md` §4) hasn't been run against representative
+  data volume — the smoke test's dataset is a handful of rows.
+- **Storage bucket policies against real uploaded objects.** `0004_storage.sql`'s
+  policies were loaded and their SQL is syntactically valid, but no actual
+  file upload/download was exercised against them (the harness's
+  `storage.objects` stand-in has no real object-storage backend).
 - The `place_echo.skip_story_cleanup` GUC technique
-  (`trg_story_revisions_after_delete`, 0001) is a standard pattern for
-  suppressing one trigger from a specific calling transaction, but hasn't
-  been run either — verify it under `supabase test db` before relying on it.
+  (`trg_story_revisions_after_delete`, 0001) loads fine but is not exercised
+  by the smoke test (`request_account_deletion` is not called there) —
+  verify it explicitly before relying on it.

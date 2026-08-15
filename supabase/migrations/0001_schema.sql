@@ -80,7 +80,7 @@ begin
     new.id,
     lower(new.email),
     left(split_part(lower(new.email), '@', 1), 40),
-    case when lower(new.email) = 'admin@example.com' then 'admin' else 'user' end
+    case when lower(new.email) = 'admin@example.com' then 'admin' else 'user' end::public.user_role
   )
   on conflict (id) do nothing;
   return new;
