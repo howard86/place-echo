@@ -12,7 +12,7 @@ Three independent layers, each exercising a different part of the system:
 | Layer | What it covers | How |
 |---|---|---|
 | Flutter unit + acceptance | Every rule in `04_delivery_and_acceptance.md` §4 (存取控制 / 投稿與版本 / 圖片 / 地圖 / 檢舉與帳號), plus DTO/validation/repository/state-transition unit coverage | `flutter test`, run against the real `LocalBackend` (a genuine on-device JSON-file backend) — no mocks. Each test opens a fresh temp-directory store. |
-| On-device integration | The same flows as driven from the actual widget tree, on a booted iOS Simulator — the layer that catches UI-lifecycle defects static analysis and backend-only tests cannot | `flutter test integration_test/app_test.dart -d <simulator>`, a real `flutter run`-equivalent build installed and launched on the simulator. |
+| On-device integration | The same flows as driven from the actual widget tree, on a booted iOS Simulator and an Android emulator — the layer that catches UI-lifecycle defects static analysis and backend-only tests cannot | `flutter test integration_test/app_test.dart -d <device>`, a real `flutter run`-equivalent build installed and launched on the simulator/emulator. |
 | Supabase / PostGIS | The SQL migrations that will back a future `SupabaseBackend` — schema load order, the moderation transaction's atomicity, PostGIS viewport RPCs, `blur_location` determinism | Not re-run for this report; read from `supabase/README.md`, which documents a container-based run (`postgis/postgis:16-3.4` in Docker) against a hand-built stand-in for Supabase's `auth`/`storage` scaffolding, and states plainly what it did and did not verify. |
 
 The Flutter app itself ships entirely against `LocalBackend` today — there is
@@ -24,7 +24,7 @@ isolation, not an end-to-end test of the shipped app.
 - Flutter 3.47.0 (channel stable), Dart 3.13.0, DevTools 2.60.0 — `flutter --version` / `flutter doctor -v`, run in this environment.
 - macOS 26.5.2 (25F84, darwin-arm64), Xcode 26.4 (build 17E192), CocoaPods 1.17.0.
 - iOS Simulator: **iPhone 17 Pro**, **iOS 26.4** (runtime `com.apple.CoreSimulator.SimRuntime.iOS-26-4`), UDID `FD11B806-3298-4035-A1CB-0F24F5B179D4`. App uninstalled from the simulator (`xcrun simctl uninstall`) before the integration run so `LocalBackend`'s demo-content seeding starts from a clean state, per `docs/SETUP.md`.
-- `flutter doctor -v` reports **no Android toolchain** in this environment (Android SDK not installed) — Android was not build- or run-tested here at all; see §6.
+- Android: OpenJDK 21 and the Android command-line tools are now installed; `flutter doctor` is fully green, including `[✓] Android toolchain - develop for Android devices (Android SDK version 36.0.0)`. Android emulator: AVD `place_echo_test`, `system-images;android-36;google_apis;arm64-v8a` ("sdk gphone64 arm64"), Android 16 / API 36, booted headless (device id `emulator-5554`). See §6 for a tile-rendering caveat specific to this headless run.
 - Postgres: `postgis/postgis:16-3.4` in Docker, per `supabase/README.md` — not re-run for this report; see §1.
 
 ## 3. Traceability — spec §4 最低驗收條件 → tests → result
@@ -148,6 +148,23 @@ because another in-flight change was adding `Backend.imageFor` and its
 this test task, so the run was retried once after that change landed, per
 instruction, and passed clean.
 
+```
+$ flutter test integration_test/app_test.dart -d emulator-5554
+...
+00:51 +6: All tests passed!
+```
+Same 6 flows as the iOS run (訪客瀏覽, 訪客不能投稿, 登入, 審核核准, 拒絕不影響
+已發布版本, 帳號), on the Android emulator described in §2, 0 failures.
+
+Separately, the signed release APK itself (`build/app/outputs/flutter-apk/app-release.apk`,
+see §6 of `docs/KNOWN_LIMITATIONS.md` and `docs/RELEASE.md`) was installed on
+that emulator (`adb install -r`) and launched
+(`am start -n com.example.place_echo/.MainActivity`): it held foreground
+focus, `adb logcat -s AndroidRuntime:E` showed no crash, and a screenshot
+confirmed the app renders — 8 seeded pins, the「顯示 8 個地點」chip, and the
+bottom navigation. This is a smoke check of the signed build, not a re-run of
+the integration suite against it.
+
 ## 5. Defects found and fixed during the build
 
 Severity per `04_delivery_and_acceptance.md` §5 (S1: data leak / security
@@ -172,11 +189,20 @@ sites and #2/#3's SQL all passed `flutter analyze` / hand-review respectively.
 
 Stated plainly, not softened:
 
-- **No TestFlight or signed-APK distribution testing.** Neither has been
-  produced in this environment; see `docs/RELEASE.md`.
-- **No Android testing of any kind.** No Android SDK is installed here
-  (`flutter doctor` confirms); the app has never been built or run for
-  Android in this environment.
+- **No TestFlight build or distribution testing.** No Apple Developer
+  Program membership exists in this environment; see `docs/RELEASE.md`.
+- **A signed Android release APK now exists and was smoke-tested on an
+  emulator, but only with a development keystore, and only on emulator —
+  not on physical Android hardware, and not through Google Play.** The
+  full integration suite (6 flows) also passed on the same emulator — see
+  §4. See `docs/RELEASE.md` for exactly what was and wasn't verified.
+- **OSM raster map tiles did not load in the headless Android emulator.**
+  Pins, the「顯示 8 個地點」chip, and the bottom navigation all rendered
+  correctly (§4), but the map background stayed blank grey. Most likely
+  headless-emulator networking or the software GPU
+  (`-gpu swiftshader_indirect`) rather than an app defect, but this was not
+  diagnosed and not retested on a physical Android device — it remains
+  untested/unexplained.
 - **No real Supabase integration testing.** The Supabase layer was verified
   against a hand-built stand-in for `auth`/`storage` in a bare Postgres
   container (`supabase/test/00_prelude.sql`), never against an actual
@@ -224,8 +250,12 @@ S2 defects are open.** This satisfies the §5 acceptance bar ("驗收時 S1 與 
 必須為零") for what has actually been tested.
 
 That satisfaction is scoped to what §6 lists as tested: `LocalBackend`-backed
-iOS Simulator behaviour and the Supabase schema in isolation. It does not
-extend to Android (untested entirely), a real Supabase deployment (never
-integrated), or the Web Admin (non-functional, a missing deliverable rather
-than a flow-level defect) — see §6 for the complete list of what remains
-unverified before a real store release.
+iOS Simulator and Android emulator behaviour, and the Supabase schema in
+isolation. The Android run passed all 6 integration flows with the same
+zero S1/S2 result as iOS, so this does not change the verdict — it broadens
+what the verdict covers. It does not extend to a physical Android or iOS
+device (both untested), a real Supabase deployment (never integrated), or
+the Web Admin (non-functional, a missing deliverable rather than a
+flow-level defect) — see §6 for the complete list of what remains unverified
+before a real store release, including the unexplained Android emulator tile
+caveat.

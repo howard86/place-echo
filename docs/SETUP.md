@@ -12,9 +12,13 @@ need running to develop or demo the app.
   `flutter --version` should match; if not, `flutter upgrade` or switch
   channel with `fvm`/`asdf` as your setup normally does.
 - Xcode with an iOS Simulator runtime installed, for the iOS target.
+- An Android SDK + JDK 17+ (via Android Studio, or the standalone
+  `cmdline-tools` + a JDK), for the Android target — `flutter doctor` should
+  show a green Android toolchain line. Not required for iOS-only work.
 - No Supabase CLI, no Apple Developer account, and no signing identity are
   needed for local development — see `docs/KNOWN_LIMITATIONS.md` for what
-  those gate (TestFlight/signed APK builds only).
+  those gate (TestFlight builds, and a *client-owned-keystore* signed APK,
+  specifically).
 
 ## Run it
 
@@ -71,11 +75,18 @@ flutter test
 # On-device acceptance flows (6 flows), against a booted iOS simulator
 xcrun simctl uninstall <UDID> com.example.placeEcho   # reset seeded state first
 flutter test integration_test/app_test.dart -d <UDID>
+
+# Same 6 flows, against a running Android emulator (also verified in this repo:
+# AVD `place_echo_test`, system-images;android-36;google_apis;arm64-v8a, API 36)
+flutter test integration_test/app_test.dart -d emulator-5554
 ```
 
 The uninstall matters: `LocalBackend` only seeds demo content when its JSON
 file is absent, so a leftover store from a previous run makes the counts the
-integration tests assert on wrong.
+integration tests assert on wrong. On Android, `flutter test` reinstalls the
+app fresh each run, so no separate uninstall step is needed. Note: on a
+headless emulator, OSM map tiles may not render (blank grey background)
+even though the rest of the UI does — see `docs/TEST_REPORT.md` §6.
 
 `flutter test` alone will not catch UI-lifecycle defects — the `setState`
 and tab-index bugs fixed in this repo were only reachable by driving the real

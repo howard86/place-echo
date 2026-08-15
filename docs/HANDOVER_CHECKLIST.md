@@ -44,7 +44,7 @@
 |---|---|---|---|
 | Google Play 開發人員帳號 | 不存在於本環境 | 客戶需擁有或指定一組帳號 | 客戶 🔴 |
 | Package name | **`com.example.place_echo`**（`android/app/build.gradle.kts` 的 `applicationId`／`namespace`）— 同樣是模板預設值，**必須在正式發布前更換**，且與 iOS 端的 bundle id 通常會採一致或對應命名 | 決定最終 package name 並更新 `build.gradle.kts` | 客戶決定命名，開發方執行 🔴 |
-| 簽署 keystore | **不存在。** `android/app/build.gradle.kts` 目前 release build 直接沿用 debug 簽署設定（`signingConfig = signingConfigs.getByName("debug")`），完全沒有正式簽署設定；本專案也從未在此環境產生過任何 keystore | 依 `docs/RELEASE.md` 步驟，用 `keytool` 產生 upload keystore，設定 `key.properties` 與 `signingConfigs` | 開發方產生，客戶保管 🔴 |
+| 簽署 keystore | `android/app/build.gradle.kts` 已有真正的 `signingConfigs.create("release")`（commit `683e93d`），讀取未進版控的 `android/key.properties`，僅在該檔不存在時才退回 debug 簽署。本次交付用一組**本地開發用**的 keystore（`android/app/upload-keystore.p12`，PKCS12，alias `upload`，DN `CN=Place Echo MVP, OU=Development, O=Place Echo, L=Taipei, C=TW`）驗證了整條流程並產出簽署後的 release APK（57.9 MB，`apksigner verify` 通過），但**這組 keystore 未進版控、也不是客戶正式帳號的簽署身分**，不可用於正式上架 | 依 `docs/RELEASE.md` §2 步驟，客戶或受託方用 `keytool` 產生**自己的** upload keystore，複製 `android/key.properties.example` 為 `android/key.properties` 並填入，`signingConfigs` 已就緒無需再改 | 開發方提供範本與流程，客戶產生並保管正式 keystore 🔴 |
 | Keystore 安全備份 | 不適用（keystore 尚未存在） | **一旦產生後務必多處安全備份**——遺失 upload keystore 將導致無法再對同一 App 發布更新，且無法復原，這是 Google Play 簽署機制的既定限制，非本專案缺陷 | 客戶 🔴（一次性、不可逆風險） |
 
 ## 5. 地圖／地址查詢

@@ -1,12 +1,19 @@
 # Release runbook
 
 Covers spec condition 11 (`02_mvp_scope_v0.3.md` §2): iOS TestFlight and a
-signed Android APK. **Neither can be produced in this environment.** There is
-no Apple Developer account, no Android SDK, and no Java runtime installed
-here (`flutter doctor -v` reports the Android toolchain missing outright).
-This document is the complete runbook for a client or a developer who does
-have those credentials — every claim below about what does and doesn't work
-was checked against this repo and this environment, not assumed.
+signed Android APK. **TestFlight cannot be produced in this environment** —
+there is no Apple Developer account. **A signed Android release APK has now
+been produced and verified** — the Android SDK and a JDK (OpenJDK 21) are
+installed, `flutter doctor` is fully green (including
+`[✓] Android toolchain - develop for Android devices (Android SDK version
+36.0.0)`), and a real release signing config exists
+(`android/app/build.gradle.kts`, commit `683e93d`). That build was signed
+with a **development** keystore generated in this environment, not a
+client-owned one — see §2 below for exactly what that means and what the
+client must redo with their own keystore before a real Play Store release.
+This document is the complete runbook — every claim below about what does
+and doesn't work was checked against this repo and this environment, not
+assumed.
 
 ## What was actually verified in this delivery, and what wasn't
 
@@ -16,8 +23,10 @@ was checked against this repo and this environment, not assumed.
 | iOS device release **compile** (no signing) | ✅ Yes | `flutter build ios --release --no-codesign` succeeds (`build/ios/iphoneos/Runner.app`, 19.4MB) — proves the release Dart/Flutter compilation pipeline itself is sound, independent of signing. |
 | iOS Simulator release build | ❌ Not applicable | `flutter build ios --simulator --release` fails immediately with `Release mode is not supported for simulators` — this is a Flutter tooling constraint, not a gap in this repo. Release-mode testing is only possible on a real device or via `--no-codesign` as above. |
 | `flutter build ipa` / TestFlight upload | ❌ Not possible here | Needs a real Apple Developer Program membership and provisioning; none exists in this environment. |
-| Android build of any kind | ❌ Not possible here | No Android SDK is installed (`flutter doctor -v`); `flutter build apk --release` fails with `No Android SDK found`. |
-| On-device integration suite | ✅ Yes | 6 flows, iOS Simulator (iPhone 17 Pro, iOS 26.4) — see `docs/TEST_REPORT.md`. |
+| Android signed release build | ✅ Yes, with a development keystore | `flutter build apk --release` succeeds → `build/app/outputs/flutter-apk/app-release.apk`, **57.9 MB**, signed with a development upload key generated in this environment (not the client's) — see §2. |
+| Android signature verification | ✅ Yes | `apksigner verify` exits 0; `--print-certs` shows `Signer #1 certificate DN: CN=Place Echo MVP, OU=Development, O=Place Echo, L=Taipei, C=TW` — i.e. signed by the upload key, not the Android debug key. Scheme results: **v1 (JAR) false, v2 true, v3 false, v4 false**. |
+| On-device integration suite | ✅ Yes | 6 flows on iOS Simulator (iPhone 17 Pro, iOS 26.4) and 6 flows on an Android emulator (AVD `place_echo_test`, `system-images;android-36;google_apis;arm64-v8a`, Android 16 / API 36) — see `docs/TEST_REPORT.md`. |
+| Signed release APK smoke test | ✅ Yes, on emulator only | Installed (`adb install -r`) and launched (`am start -n com.example.place_echo/.MainActivity`) on the same Android emulator: held foreground focus, no crash in `adb logcat -s AndroidRuntime:E`, and a screenshot confirmed the app renders (8 seeded pins, the「顯示 8 個地點」chip, bottom navigation). **Caveat:** OSM raster map tiles did not load — the map background rendered blank grey while pins and UI chrome rendered correctly. Most likely headless-emulator networking or the software GPU (`-gpu swiftshader_indirect`), not diagnosed further, and not retested on physical Android hardware. No physical Android or iOS device was used anywhere in this delivery. |
 
 ## 0. Before either platform: change the bundle id / package name
 
@@ -108,54 +117,66 @@ building for TestFlight.
 
 ### Prerequisites
 
-- Android SDK + a JDK (17, matching `compileOptions`/`jvmTarget` already set
-  in `android/app/build.gradle.kts`) — **neither is installed in this
-  environment**. Install Android Studio (bundles both) or the standalone
-  `cmdline-tools` + a JDK separately.
-- The package name changed per §0.
+- Android SDK + a JDK (17+; this environment used OpenJDK 21, matching
+  `compileOptions`/`jvmTarget` in `android/app/build.gradle.kts`) — both are
+  installed in this environment (Android SDK at `~/Library/Android/sdk`;
+  Flutter configured via `flutter config --android-sdk` and `--jdk-dir`).
+  If reproducing elsewhere, install Android Studio (bundles both) or the
+  standalone `cmdline-tools` + a JDK separately.
+- The package name changed per §0. **This delivery's build still uses the
+  placeholder `com.example.place_echo`** — the client must change it before
+  a real release.
 
-### Current repo state — signing is NOT configured
+### Current repo state — signing is configured, but with a development key
 
-`android/app/build.gradle.kts` today:
-```kotlin
-buildTypes {
-    release {
-        // TODO: Add your own signing config for the release build.
-        // Signing with the debug keys for now, so `flutter run --release` works.
-        signingConfig = signingConfigs.getByName("debug")
-    }
-}
-```
-This is still the Flutter template default — release builds are signed with
-the shared, insecure debug key. **This must be replaced before any real
-release**; a release APK signed with the debug key cannot be uploaded to
-Google Play, and Play Store also gates every future update on being signed
-with the same upload key as the original submission.
+`android/app/build.gradle.kts` now has a real `signingConfigs.create("release")`
+block (commit `683e93d`) that reads `android/key.properties` and falls back
+to the debug key **only** when that file is absent — a correct, standard
+Flutter/Gradle setup, no longer the template's TODO. `android/key.properties`
+is not committed (gitignored, along with `*.jks`/`*.p12`/`*.keystore` — see
+`android/.gitignore`); `android/key.properties.example` **is** committed as
+the template to copy.
 
-### Steps
+For this delivery, a keystore was generated locally to prove the pipeline
+end to end: `android/app/upload-keystore.p12` (PKCS12, alias `upload`, DN
+`CN=Place Echo MVP, OU=Development, O=Place Echo, L=Taipei, C=TW`). It is
+**explicitly a development key, not committed, and not fit for a real
+release** — Google Play permanently binds an app to whichever upload key
+signs its first submission, so the client must generate and securely retain
+their own before submitting to Play. Using this repo's development key for
+a real release would tie the client's Play listing to a keystore this
+environment holds and could discard.
 
-1. Generate an upload keystore:
+With that key in place, `flutter build apk --release` succeeded, producing
+`build/app/outputs/flutter-apk/app-release.apk` (**57.9 MB**), and
+`apksigner verify` confirmed it: exit 0, `--print-certs` reports
+`Signer #1 certificate DN: CN=Place Echo MVP, ...` (the upload key, not the
+debug key), with scheme results **v1 (JAR) false, v2 true, v3 false, v4
+false** — the modern v2 scheme is what Android actually verifies against on
+current devices; v1/v3/v4 are not enabled and that's fine for this build.
+
+### Steps to redo this with your own keystore
+
+1. Generate your own upload keystore (this delivery used a PKCS12 one via
+   `keytool -genkeypair`; a classic `.jks` works the same way):
    ```sh
    keytool -genkey -v -keystore ~/upload-keystore.jks \
      -keyalg RSA -keysize 2048 -validity 10000 -alias upload
    ```
-   Store the resulting `.jks` file and its passwords securely — see
+   Store the resulting keystore file and its passwords securely — see
    `docs/HANDOVER_CHECKLIST.md` §4, losing it is unrecoverable for future
    updates to the same app.
-2. Create `android/key.properties` (not checked into version control —
-   add it to `.gitignore` if not already covered):
+2. Copy `android/key.properties.example` to `android/key.properties` (stays
+   untracked) and fill in your values:
    ```properties
    storePassword=<...>
    keyPassword=<...>
    keyAlias=upload
    storeFile=/absolute/path/to/upload-keystore.jks
    ```
-3. Wire it into `android/app/build.gradle.kts` — add a `signingConfigs.create("release")`
-   block reading `key.properties`, and point `buildTypes.release.signingConfig`
-   at it instead of `signingConfigs.getByName("debug")`. This is standard
-   Flutter/Gradle boilerplate (see the Flutter docs' "Build and release an
-   Android app" guide) and is not present in this repo today — it needs to
-   be written as part of this step, not just configured.
+3. No Gradle changes needed — `signingConfigs.create("release")` in
+   `android/app/build.gradle.kts` already reads `key.properties` and will
+   pick up your keystore automatically.
 4. Build:
    ```sh
    flutter build apk --release
@@ -168,17 +189,47 @@ with the same upload key as the original submission.
    ```sh
    apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk
    ```
-   Confirm the certificate fingerprint matches the upload keystore generated
-   in step 1, not the debug key.
+   Confirm the certificate DN matches *your* upload keystore from step 1,
+   not `CN=Place Echo MVP, OU=Development, ...` (this delivery's development
+   key) and not the Android debug key.
+
+### Emulator verification done in this delivery
+
+An Android emulator was created and booted headless (AVD `place_echo_test`,
+`system-images;android-36;google_apis;arm64-v8a`, "sdk gphone64 arm64",
+Android 16 / API 36). The full integration suite passed on it —
+`flutter test integration_test/app_test.dart -d emulator-5554` →
+`00:51 +6: All tests passed!`, the same 6 flows as iOS — and the signed
+release APK itself was installed (`adb install -r`) and launched
+(`am start -n com.example.place_echo/.MainActivity`): it held foreground
+focus, `adb logcat -s AndroidRuntime:E` showed no crash, and a screenshot
+confirmed the app renders (8 seeded pins, the「顯示 8 個地點」chip, bottom
+navigation). **Caveat:** the OSM raster map tiles did not load in that
+headless emulator — the map background rendered blank grey while pins and
+UI chrome rendered correctly. Most likely headless-emulator networking or
+the software GPU (`-gpu swiftshader_indirect`), but this was not diagnosed
+and not retested on a physical Android device — treat it as open until
+checked on real hardware. See `docs/TEST_REPORT.md` for the full record.
+No physical Android device was used anywhere in this delivery.
 
 ## 3. Summary for the client
 
-This delivery includes source, migrations, deployment docs, and the test
-report — but not a TestFlight build or a signed APK, because producing
-either requires credentials (Apple Developer account, Android SDK + signing
-keystore) this environment does not have and cannot obtain on the client's
-behalf. What stands in for on-device validation in this delivery is the iOS
-Simulator debug build and the 6-flow on-device integration suite
-(`docs/TEST_REPORT.md`) — real hardware, TestFlight distribution, and all
-Android testing remain to be done once the client supplies the accounts
-listed in `docs/HANDOVER_CHECKLIST.md`.
+This delivery includes source, migrations, deployment docs, the test
+report, and a signed Android release APK (`build/app/outputs/flutter-apk/app-release.apk`,
+57.9 MB) — but not a TestFlight build, and the Android APK is signed with a
+**development** keystore generated in this environment, not the client's
+own. TestFlight requires an Apple Developer Program membership this
+environment does not have and cannot obtain on the client's behalf. A real
+Play Store submission requires the client to generate their own upload
+keystore per §2 above and rebuild — reusing this delivery's development key
+for a real release is not safe, since Google Play permanently binds an app
+to whichever key signs its first submission.
+
+On-device validation in this delivery covers: the iOS Simulator debug
+build and 6-flow integration suite, the same 6-flow integration suite on an
+Android emulator, and a smoke test of the signed release APK itself on that
+emulator (installs, launches, no crash, UI renders — with one open caveat,
+that map tiles did not load in the headless emulator; see §2). No physical
+Android or iOS hardware, and no TestFlight or Play Store distribution, was
+used or tested anywhere in this delivery — those remain to be done once the
+client supplies the accounts listed in `docs/HANDOVER_CHECKLIST.md`.

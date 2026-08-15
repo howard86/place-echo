@@ -123,11 +123,26 @@ deployed.
 
 ## Builds / CI
 
-- **No iOS TestFlight build, no Android signed release APK.** Both require
-  accounts and credentials this environment doesn't have — an Apple
-  Developer Program membership and provisioning profile for TestFlight, a
-  signing keystore for Android. `docs/SETUP.md` covers running on the iOS
-  Simulator only, which needs neither.
+- **No iOS TestFlight build.** Requires an Apple Developer Program
+  membership and provisioning profile this environment doesn't have.
+- **A signed Android release APK now exists, built with a development
+  keystore — not a client-owned one.** The Android toolchain (OpenJDK 21 +
+  Android SDK, `flutter doctor` fully green including
+  `[✓] Android toolchain - develop for Android devices (Android SDK version
+  36.0.0)`) is installed, `android/app/build.gradle.kts` has a real
+  `signingConfigs { create("release") { ... } }` reading an untracked
+  `android/key.properties` (falling back to the debug key only if that file
+  is absent — commit `683e93d`), and `flutter build apk --release` produced
+  `build/app/outputs/flutter-apk/app-release.apk` (57.9 MB), verified by
+  `apksigner verify` (exit 0; v2 scheme signed, v1/v3/v4 not — see
+  `docs/RELEASE.md`) as signed by the upload key
+  (`CN=Place Echo MVP, OU=Development, O=Place Echo, L=Taipei, C=TW`), not
+  the Android debug key. That keystore
+  (`android/app/upload-keystore.p12`) is a **development** key generated in
+  this environment and is not committed (gitignored alongside
+  `key.properties`, `*.jks`, `*.keystore`); the client must generate and
+  securely retain their own upload keystore before any real Play Store
+  release — see `docs/RELEASE.md` and `docs/HANDOVER_CHECKLIST.md`.
 - **No CI pipeline.** `03_technical_architecture.md` §9 calls for CI running
   lint/test/migration validation; none exists in this repo.
 - **No test report.** `04_delivery_and_acceptance.md` §6 lists a test report
