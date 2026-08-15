@@ -1,0 +1,6 @@
+# Copy to key.properties and point at your own keystore. See docs/RELEASE.md.
+# storeFile is resolved relative to android/app/.
+storePassword=<your-store-password>
+keyPassword=<your-key-password>
+keyAlias=upload
+storeFile=upload-keystore.p12

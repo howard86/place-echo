@@ -12,3 +12,9 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# Release signing — never commit real keystores or their passwords.
+key.properties
+*.jks
+*.p12
+*.keystore
