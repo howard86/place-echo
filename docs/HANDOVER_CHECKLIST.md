@@ -55,6 +55,8 @@
 |---|---|---|---|
 | 地圖圖磚（Tiles） | 目前使用 **OpenStreetMap 公開 raster tiles**（`BRIEF.md` 凍結決策），無需帳號、無需付費，但受 [OSM Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles) 約束（不可用於高流量正式產品） | 正式商用部署前，評估改用付費 tile 供應商（如 Mapbox、Google Maps 各平台專屬 API key）以符合流量與授權條款 | 客戶決定供應商並取得帳號／API key |
 | 地址搜尋 | 目前使用 **OSM Nominatim** 公開服務（`.env.example` 的 `NOMINATIM_USER_AGENT`），同樣無帳號、有使用政策限制與速率限制 | 正式商用部署前，評估改用有 SLA 保證的地理編碼服務 | 客戶決定供應商並取得帳號／API key |
+| 深色底圖（記憶牆改版新增） | App 已改為單一深色主題，但底圖仍是 OSM 淺色 raster。OSM 的使用政策禁止對其圖磚加濾鏡改色，因此**未**套用任何深色化處理 | 需選定提供深色 style 的供應商（自架 style 或商用 CDN），確認授權範圍與標註（attribution）呈現方式後替換 | 客戶決定供應商並取得帳號／API key |
+| 裝置定位權限（記憶牆改版新增） | 專案未安裝任何定位套件，各平台亦未宣告定位權限；「快速捕捉」的地點改為開啟選擇地點頁 | 若要恢復「目前位置附近」，需加入定位套件、iOS `NSLocationWhenInUseUsageDescription`、Android `ACCESS_COARSE_LOCATION`，並補上繁中權限說明文案 | 客戶決定是否納入範圍 |
 
 ## 6. SMTP（Email OTP 寄信）
 
