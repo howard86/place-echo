@@ -176,6 +176,27 @@ class ControllableBackend implements Backend {
       _inner.getPublicStory(storyId);
 
   @override
+  Future<List<WallItem>> listWall({
+    int? decade,
+    int limit = Limits.wallPageSize,
+    String? cursor,
+  }) =>
+      _inner.listWall(decade: decade, limit: limit, cursor: cursor);
+
+  @override
+  Future<PublicStory?> randomStory({int? decade}) =>
+      _inner.randomStory(decade: decade);
+
+  @override
+  Future<void> toggleBookmark(String storyId) => _inner.toggleBookmark(storyId);
+
+  @override
+  Future<Set<String>> listBookmarkIds() => _inner.listBookmarkIds();
+
+  @override
+  Future<List<PublicStory>> listBookmarks() => _inner.listBookmarks();
+
+  @override
   Future<List<MyStoryEntry>> listMyStories() => _inner.listMyStories();
 
   @override
@@ -195,6 +216,7 @@ class ControllableBackend implements Backend {
     String? title,
     String? body,
     String? eraText,
+    int? eraStartYear,
     String? locationName,
     double? lat,
     double? lng,
@@ -205,6 +227,7 @@ class ControllableBackend implements Backend {
         title: title,
         body: body,
         eraText: eraText,
+        eraStartYear: eraStartYear,
         locationName: locationName,
         lat: lat,
         lng: lng,

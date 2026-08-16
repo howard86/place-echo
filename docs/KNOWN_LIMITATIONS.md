@@ -88,6 +88,49 @@ deployed.
   view, it does not read the device's actual GPS position. §4 App 功能範圍's
   "目前位置" in `02_mvp_scope_v0.3.md` is not implemented as a real
   location fix.
+- **The basemap is still light.** The 記憶牆 redesign is a single dark theme,
+  but the map underneath it is unchanged OSM raster. No dark tile provider has
+  been chosen (a licensing decision, not a code one), and OSM's tile policy
+  forbids restyling their tiles, so no filter was applied — a darkened basemap
+  would have been a policy breach as well as a poor imitation. The map's own
+  chrome, pins, clusters and preview card are themed; the tiles are not.
+  Swap point is marked in `lib/features/map/map_page.dart`.
+- **Quick capture cannot use the device's location.** Spec page 03 wanted a
+  「目前位置附近」 chip. With no geolocation package and no location permission
+  declared on any platform, the 地點 chip opens the location picker instead.
+  Adding it later needs the dependency, `NSLocationWhenInUseUsageDescription`
+  (iOS), `ACCESS_COARSE_LOCATION` (Android), and 繁中 rationale copy.
+
+## 記憶牆 (memory wall)
+
+- **Bookmarks are device-local.** Implemented in `LocalBackend` and persisted
+  to the same on-device JSON file as everything else.
+  `supabase/migrations/0005_bookmarks.sql` defines the table and its RLS
+  policy, but nothing runs against Postgres yet, so whether a user's existing
+  bookmarks survive the eventual migration is an open decision, not a
+  guaranteed behaviour.
+- **The wall cannot be curated.** Ordering is 收錄時間 (`submitted_at desc`)
+  with no editorial override. Pinning a story to the top of the home screen
+  would need a `wall_features` table and a fifth moderation tab; neither
+  exists.
+- **Decade filtering only sees stories with a parseable year.** `era_text`
+  stays free text; `era_start_year` is the first four-digit year found in it.
+  「民國六十年」 parses to nothing, so that story appears under 全部年代 but in
+  no decade. The submit form says so at the point of entry, but there is no
+  backfill for content written before this shipped beyond the regex in
+  `0006_era_start_year.sql`.
+- **A fresh install does not show the two-column wall.** Spec §5.1 says the
+  wall falls back to a single column of 字牌 cards when fewer than 30% of the
+  stories on the first page have a photo. The seed data contains no images at
+  all, so a clean install always renders that fallback — the staggered masonry
+  that the design centres on only appears once real photo-carrying content
+  exists. This is the specified behaviour, not a defect, but it means a demo
+  on seed data does not show the headline screen. Submit a story with a photo
+  first, or seed images, before showing the wall to anyone.
+- **Thumbnails are generated client-side at upload.** `image_pipeline.dart`
+  encodes a second 480px JPEG next to the 2048px original. Images uploaded
+  before this change have no thumbnail and fall back to the full-size file,
+  so an old story on the wall still decodes a 2048px JPEG.
 
 ## Web Admin
 

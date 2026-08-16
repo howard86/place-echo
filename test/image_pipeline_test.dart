@@ -125,6 +125,36 @@ void main() {
       expect(img.decodeJpg(result.bytes), isNotNull);
     });
   });
+
+  group('processImageBytes — 牆頁縮圖 (spec §6.4)', () {
+    test('產生長邊 480px 的縮圖，且不比原圖大', () {
+      final source = _buildSourceImage(width: 4000, height: 3000);
+      final result = processImageBytes(img.encodeJpg(source, quality: 90));
+
+      expect(result.thumbBytes, isNotNull);
+      final thumb = img.decodeJpg(result.thumbBytes!);
+      expect(thumb, isNotNull);
+      expect(thumb!.width, Limits.thumbLongEdge);
+      expect(thumb.height, 360); // 4:3 preserved
+      expect(result.thumbBytes!.lengthInBytes,
+          lessThan(result.bytes.lengthInBytes));
+    });
+
+    test('縮圖同樣不帶 EXIF', () {
+      final source = _buildSourceImage(width: 2000, height: 1500);
+      final result = processImageBytes(img.encodeJpg(source, quality: 90));
+
+      expect(img.decodeJpg(result.thumbBytes!)!.exif.isEmpty, isTrue);
+      expect(_containsExifMarker(result.thumbBytes!), isFalse);
+    });
+
+    test('原圖已小於縮圖上限時不重新編碼，直接沿用', () {
+      final source = _buildSourceImage(width: 400, height: 300);
+      final result = processImageBytes(img.encodeJpg(source, quality: 90));
+
+      expect(result.thumbBytes, same(result.bytes));
+    });
+  });
 }
 
 /// True if the raw JPEG bytes contain an APP1 marker segment whose payload

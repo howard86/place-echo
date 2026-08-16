@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 
 import 'core/app_state.dart';
-import 'features/account/account_page.dart';
-import 'features/admin/admin_page.dart';
+import 'core/ui.dart';
+import 'core/widgets.dart';
+import 'features/auth/sign_in_page.dart';
 import 'features/map/map_page.dart';
-import 'features/stories/my_stories_page.dart';
+import 'features/stories/quick_capture_page.dart';
+import 'features/wall/wall_page.dart';
 
-/// Bottom-nav shell. 地圖 is reachable as a guest; the rest require a session,
-/// and 審核 only appears for an admin profile.
+/// The browse layer (spec §3): 記憶牆 and 地圖 kept alive in an `IndexedStack`
+/// under a floating [BrowsePill].
+///
+/// 投稿 is an action, not a tab — it signs the user in, opens a draft and
+/// pushes 快速捕捉 on top, leaving the selected page where it was. The account
+/// layer (我的投稿 / 收藏 / 政策 / 審核 / …) is pushed from the wall's top-right
+/// avatar, so the shell no longer varies with the admin role.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -15,72 +22,72 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-enum _Tab { map, myStories, admin, account }
-
 class _AppShellState extends State<AppShell> {
-  // Tracked by identity, not position: the 審核 tab appears and disappears with
-  // the admin role, and an index would silently point at a different tab when
-  // signing in or out.
-  _Tab _tab = _Tab.map;
+  static const int _wallIndex = 0;
+  static const int _mapIndex = 1;
+  static const int _composeIndex = 2;
 
+  int _index = _wallIndex;
+
+  final _wallKey = GlobalKey<WallPageState>();
   final _mapKey = GlobalKey<MapPageState>();
+
+  void _onSelect(int index) {
+    if (index == _composeIndex) {
+      _compose();
+      return;
+    }
+    setState(() => _index = index);
+    // The map is kept alive by the IndexedStack and only queries on camera
+    // movement, so coming back to it after moderating or submitting elsewhere
+    // needs an explicit re-query.
+    if (index == _mapIndex) _mapKey.currentState?.refresh();
+  }
+
+  Future<void> _compose() async {
+    final signedIn = await ensureSignedIn(context);
+    if (!signedIn || !mounted) return;
+    final backend = AppState.read(context).backend;
+    try {
+      final revision = await backend.createDraft();
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => QuickCapturePage(revisionId: revision.id),
+      ));
+    } on Object catch (e) {
+      // 停權中的使用者 lands here: the entry point stays tappable and the
+      // backend's own message is what the user sees (spec §5.2).
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(messageFor(e))));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final isAdmin = AppState.of(context).isAdmin;
-
-    final tabs = <_Tab>[
-      _Tab.map,
-      _Tab.myStories,
-      if (isAdmin) _Tab.admin,
-      _Tab.account,
-    ];
-
-    // Losing the admin role while on 審核 falls back to the map.
-    final selected = tabs.contains(_tab) ? _tab : _Tab.map;
-
     return Scaffold(
-      body: IndexedStack(
-        index: tabs.indexOf(selected),
-        children: [for (final tab in tabs) _pageFor(tab)],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tabs.indexOf(selected),
-        destinations: [for (final tab in tabs) _destinationFor(tab)],
-        onDestinationSelected: (i) {
-          setState(() => _tab = tabs[i]);
-          // The map is kept alive by the IndexedStack and only queries on
-          // camera movement, so coming back to it after moderating or
-          // submitting elsewhere needs an explicit re-query.
-          if (tabs[i] == _Tab.map) _mapKey.currentState?.refresh();
-        },
+      extendBody: true,
+      body: Stack(
+        children: [
+          IndexedStack(
+            index: _index,
+            children: [
+              WallPage(key: _wallKey, onCompose: _compose),
+              MapPage(key: _mapKey),
+            ],
+          ),
+          // BrowsePill draws its own left/right 20 and bottom 26, so it only
+          // needs bottom-aligning here.
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: BrowsePill(
+              index: _index,
+              onSelect: _onSelect,
+              onWallLongPress: () => _wallKey.currentState?.openRandomStory(),
+            ),
+          ),
+        ],
       ),
     );
   }
-
-  Widget _pageFor(_Tab tab) => switch (tab) {
-        _Tab.map => MapPage(key: _mapKey),
-        _Tab.myStories => const MyStoriesPage(),
-        _Tab.admin => const AdminPage(),
-        _Tab.account => const AccountPage(),
-      };
-
-  NavigationDestination _destinationFor(_Tab tab) => switch (tab) {
-        _Tab.map => const NavigationDestination(
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map),
-            label: '地圖'),
-        _Tab.myStories => const NavigationDestination(
-            icon: Icon(Icons.edit_note_outlined),
-            selectedIcon: Icon(Icons.edit_note),
-            label: '我的投稿'),
-        _Tab.admin => const NavigationDestination(
-            icon: Icon(Icons.gavel_outlined),
-            selectedIcon: Icon(Icons.gavel),
-            label: '審核'),
-        _Tab.account => const NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: '帳號'),
-      };
 }

@@ -4,13 +4,18 @@ import '../../core/app_state.dart';
 import '../../core/backend.dart';
 import '../../core/models.dart';
 import '../../core/ui.dart';
+import '../../core/widgets.dart';
+import '../../theme.dart';
 import 'admin_common.dart';
 
 /// 待審佇列 — the queue of story revisions awaiting a moderation decision,
 /// with a status filter so an admin can also review already-approved,
 /// rejected or draft revisions (admin-only reads; enforced by the backend).
 class ModerationQueueTab extends StatefulWidget {
-  const ModerationQueueTab({super.key});
+  const ModerationQueueTab({super.key, this.onDataChanged});
+
+  /// Lets [AdminPage] re-read the 未處理 count after a decision lands.
+  final VoidCallback? onDataChanged;
 
   @override
   State<ModerationQueueTab> createState() => _ModerationQueueTabState();
@@ -53,7 +58,10 @@ class _ModerationQueueTabState extends State<ModerationQueueTab> {
       () => backend.approveRevision(item.revision.id, reason),
       successMessage: '已核准。',
     );
-    if (ok) _reload();
+    if (ok) {
+      _reload();
+      widget.onDataChanged?.call();
+    }
   }
 
   Future<void> _reject(BuildContext context, ModerationItem item) async {
@@ -66,7 +74,10 @@ class _ModerationQueueTabState extends State<ModerationQueueTab> {
       () => backend.rejectRevision(item.revision.id, reason),
       successMessage: '已拒絕。',
     );
-    if (ok) _reload();
+    if (ok) {
+      _reload();
+      widget.onDataChanged?.call();
+    }
   }
 
   @override
@@ -80,6 +91,8 @@ class _ModerationQueueTabState extends State<ModerationQueueTab> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: SegmentedButton<ModerationStatus>(
+                style: kAdminSegmentStyle,
+                showSelectedIcon: false,
                 segments: const [
                   ButtonSegment(value: ModerationStatus.pending, label: Text('待審')),
                   ButtonSegment(value: ModerationStatus.approved, label: Text('已核准')),
@@ -133,43 +146,45 @@ class _QueueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rev = item.revision;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+    final handled = rev.moderationStatus != ModerationStatus.pending;
+    final card = Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Text(
-                    rev.title.isEmpty ? '(未命名)' : rev.title,
-                    style: Theme.of(context).textTheme.titleMedium,
+                  child: MicroLabel(
+                    'REV #${shortId(rev.id)}　${formatDateTime(rev.createdAt)}',
                   ),
                 ),
-                Chip(label: Text(moderationStatusLabel(rev.moderationStatus))),
+                StatusBadge(moderationStatusLabel(rev.moderationStatus)),
               ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              rev.title.isEmpty ? '(未命名)' : rev.title,
+              style: WallText.cardTitle,
             ),
             const SizedBox(height: 4),
             Text(
               '年代：${rev.eraText.isEmpty ? '未填寫' : rev.eraText}　'
               '地點：${rev.locationName.isEmpty ? '未填寫' : rev.locationName}',
-              style: Theme.of(context).textTheme.bodySmall,
+              style: WallText.secondary,
             ),
             const SizedBox(height: 4),
             Row(
               children: [
                 Icon(Icons.person_outline,
-                    size: 16, color: Theme.of(context).colorScheme.outline),
+                    size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 const SizedBox(width: 4),
-                Text(item.authorName, style: Theme.of(context).textTheme.bodySmall),
+                Text(item.authorName, style: WallText.secondary),
                 if (item.authorSuspended) ...[
                   const SizedBox(width: 8),
-                  const Chip(
-                    label: Text('作者已停權', style: TextStyle(fontSize: 11)),
-                    visualDensity: VisualDensity.compact,
-                  ),
+                  const StatusBadge('作者已停權'),
                 ],
               ],
             ),
@@ -178,21 +193,22 @@ class _QueueCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(8),
+                  color: WallColors.pendingContainer,
+                  borderRadius: BorderRadius.circular(4),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(Icons.info_outline,
-                        size: 16, color: Theme.of(context).colorScheme.onTertiaryContainer),
+                        size: 16, color: Theme.of(context).colorScheme.primary),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         '已發布故事的新版本｜舊版本在核准前仍為公開',
                         style: TextStyle(
                           fontSize: 12,
-                          color: Theme.of(context).colorScheme.onTertiaryContainer,
+                          height: 18 / 12,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
                       ),
                     ),
@@ -201,7 +217,18 @@ class _QueueCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 10),
-            Text(rev.body.isEmpty ? '(內文為空)' : rev.body),
+            // 內文引用塊 (spec §4 10–12).
+            Panel(
+              nested: true,
+              padding: const EdgeInsets.all(12),
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  rev.body.isEmpty ? '(內文為空)' : rev.body,
+                  style: WallText.body,
+                ),
+              ),
+            ),
             if (item.imagePaths.isNotEmpty) ...[
               const SizedBox(height: 10),
               SizedBox(
@@ -211,37 +238,48 @@ class _QueueCard extends StatelessWidget {
                   itemCount: item.imagePaths.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemBuilder: (context, i) => ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(4),
                     child: StoredImage(
                       backend: backend,
                       storagePath: item.imagePaths[i],
                       width: 80,
                       height: 80,
+                      cacheWidth: 80,
                     ),
                   ),
                 ),
               ),
             ],
-            if (rev.moderationStatus == ModerationStatus.pending) ...[
+            if (!handled) ...[
               const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  OutlinedButton(onPressed: onReject, child: const Text('拒絕')),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                      side: BorderSide(color: Theme.of(context).colorScheme.error),
+                    ),
+                    onPressed: onReject,
+                    child: const Text('拒絕'),
+                  ),
                   const SizedBox(width: 8),
-                  FilledButton(onPressed: onApprove, child: const Text('核准')),
+                  FilledButton(
+                    style: FilledButton.styleFrom(minimumSize: const Size(96, 44)),
+                    onPressed: onApprove,
+                    child: const Text('核准'),
+                  ),
                 ],
               ),
             ] else if (rev.moderationNote != null && rev.moderationNote!.isNotEmpty) ...[
               const SizedBox(height: 10),
-              Text(
-                '處理備註：${rev.moderationNote}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              Text('處理備註：${rev.moderationNote}', style: WallText.secondary),
             ],
           ],
         ),
       ),
     );
+    // 已處理項目降階但不隱藏 (spec §4 10–12).
+    return handled ? Opacity(opacity: 0.55, child: card) : card;
   }
 }

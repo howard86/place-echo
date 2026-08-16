@@ -36,6 +36,8 @@ class LocalBackend implements Backend {
   final Map<String, AccountDeletionRequest> _deletions = {};
   final List<ModerationAction> _actions = [];
   final Set<String> _blocks = {}; // "blockerId|blockedId"
+  // "userId|storyId", insertion-ordered so 收藏 lists newest first.
+  final Set<String> _bookmarks = {};
 
   final Map<String, _PendingOtp> _otps = {};
   Session? _session;
@@ -96,6 +98,7 @@ class LocalBackend implements Backend {
         _actions.add(ModerationAction.fromJson(e as Map<String, dynamic>));
       }
       _blocks.addAll((j['blocks'] as List? ?? []).cast<String>());
+      _bookmarks.addAll((j['bookmarks'] as List? ?? []).cast<String>());
     } on Object {
       // Corrupt store: start clean rather than wedging the app.
       _profiles.clear();
@@ -118,6 +121,7 @@ class LocalBackend implements Backend {
       'deletions': _deletions.values.map((e) => e.toJson()).toList(),
       'actions': _actions.map((e) => e.toJson()).toList(),
       'blocks': _blocks.toList(),
+      'bookmarks': _bookmarks.toList(),
     }));
   }
 
@@ -369,9 +373,11 @@ class LocalBackend implements Backend {
 
   static double _cellSizeDeg(int zoom) => 360.0 / (pow(2, zoom) * 4);
 
+  /// Thumbnail for a grid tile / map preview: the 480px derivative when the
+  /// image has one, the full-size path for rows predating it (spec §6.4).
   String? _firstImagePath(String revisionId) {
     final imgs = _publishedImages(revisionId);
-    return imgs.isEmpty ? null : imgs.first.storagePath;
+    return imgs.isEmpty ? null : (imgs.first.thumbPath ?? imgs.first.storagePath);
   }
 
   List<StoryImage> _publishedImages(String revisionId) =>
@@ -398,14 +404,143 @@ class LocalBackend implements Backend {
       throw BackendException(BackendErrorCode.notFound, '找不到這篇故事。');
     }
     final rev = _revisions[story.currentPublishedRevisionId!]!;
-    return PublicStory(
-      storyId: story.id,
-      authorId: story.authorId,
-      authorName: author.displayName,
-      revision: rev,
-      imagePaths: _publishedImages(rev.id).map((i) => i.storagePath).toList(),
-    );
+    return _publicStoryOf(_Pin(story, rev));
   }
+
+  PublicStory _publicStoryOf(_Pin p) => PublicStory(
+        storyId: p.story.id,
+        authorId: p.story.authorId,
+        authorName: _profiles[p.story.authorId]!.displayName,
+        revision: p.rev,
+        // Full-size paths: the story page shows one photo per screen, so the
+        // 480px derivative would be visibly soft there.
+        imagePaths: _publishedImages(p.rev.id).map((i) => i.storagePath).toList(),
+      );
+
+  // -------------------------------------------------------------------------
+  // 記憶牆 (spec §6.2)
+  // -------------------------------------------------------------------------
+
+  /// [_visiblePins] filtered by decade, newest first. Shared by [listWall] and
+  /// [randomStory] so the two can never disagree about what is on the wall.
+  List<_Pin> _wallPins(int? decade) {
+    final rows = _visiblePins().where((p) {
+      if (decade == null) return true;
+      final y = p.rev.eraStartYear;
+      // 年代未填 rows appear under 全部年代 only (spec §5.2).
+      return y != null && y >= decade && y < decade + 10;
+    }).toList();
+    rows.sort((a, b) => _wallCompare(a, b));
+    return rows;
+  }
+
+  /// `submittedAt desc, storyId desc`. `submittedAt ?? createdAt` is the sort
+  /// key so a row approved before submittedAt was recorded is never dropped.
+  static DateTime _wallKey(_Pin p) => p.rev.submittedAt ?? p.rev.createdAt;
+
+  static int _wallCompare(_Pin a, _Pin b) {
+    final byTime = _wallKey(b).compareTo(_wallKey(a));
+    return byTime != 0 ? byTime : b.story.id.compareTo(a.story.id);
+  }
+
+  static String _cursorOf(_Pin p) => '${_wallKey(p).toIso8601String()}|${p.story.id}';
+
+  @override
+  Future<List<WallItem>> listWall({
+    int? decade,
+    int limit = Limits.wallPageSize,
+    String? cursor,
+  }) async {
+    if (limit < 1) {
+      throw BackendException(BackendErrorCode.validation, '每頁筆數需大於 0。');
+    }
+    final capped = limit > Limits.maxMapFeatures ? Limits.maxMapFeatures : limit;
+
+    var rows = _wallPins(decade);
+    if (cursor != null) {
+      final after = _parseCursor(cursor);
+      // Strictly after the cursor row in the same ordering, so a page boundary
+      // neither repeats nor skips a row even if rows share a timestamp.
+      rows = rows
+          .where((p) =>
+              _wallKey(p).isBefore(after.$1) ||
+              (_wallKey(p) == after.$1 && p.story.id.compareTo(after.$2) < 0))
+          .toList();
+    }
+
+    return rows.take(capped).map((p) {
+      final thumb = _firstImagePath(p.rev.id);
+      return WallItem(
+        storyId: p.story.id,
+        title: p.rev.title,
+        locationName: p.rev.locationName,
+        authorName: _profiles[p.story.authorId]!.displayName,
+        eraText: p.rev.eraText.isEmpty ? null : p.rev.eraText,
+        thumbnailPath: thumb,
+        eraStartYear: p.rev.eraStartYear,
+        cursor: _cursorOf(p),
+      );
+    }).toList();
+  }
+
+  static (DateTime, String) _parseCursor(String cursor) {
+    final sep = cursor.indexOf('|');
+    final at = sep < 0 ? null : DateTime.tryParse(cursor.substring(0, sep));
+    if (at == null) {
+      throw BackendException(BackendErrorCode.validation, '不合法的分頁游標。');
+    }
+    return (at, cursor.substring(sep + 1));
+  }
+
+  @override
+  Future<PublicStory?> randomStory({int? decade}) async {
+    final rows = _wallPins(decade);
+    if (rows.isEmpty) return null;
+    return _publicStoryOf(rows[Random().nextInt(rows.length)]);
+  }
+
+  // -------------------------------------------------------------------------
+  // 收藏 (spec §6.1) — private to the caller: no counts are exposed to anyone
+  // else and nothing here writes an audit row.
+  // -------------------------------------------------------------------------
+
+  @override
+  Future<void> toggleBookmark(String storyId) async {
+    final me = _requireActiveProfile();
+    // Bookmarking is a public-read action, so it must respect exactly what the
+    // caller can read — including their own blocks.
+    if (!_visiblePins().any((p) => p.story.id == storyId)) {
+      throw BackendException(BackendErrorCode.notFound, '找不到這篇故事，或它已不再公開。');
+    }
+    final key = '${me.id}|$storyId';
+    if (!_bookmarks.remove(key)) _bookmarks.add(key);
+    await _save();
+  }
+
+  @override
+  Future<Set<String>> listBookmarkIds() async {
+    final s = _session;
+    if (s == null) return {};
+    return _bookmarkedBy(s.userId).toSet();
+  }
+
+  @override
+  Future<List<PublicStory>> listBookmarks() async {
+    final s = _session;
+    if (s == null) return [];
+    final byStory = {for (final p in _visiblePins()) p.story.id: p};
+    // A suspended or deleted story stays in the table but drops out here.
+    return _bookmarkedBy(s.userId)
+        .reversed
+        .where(byStory.containsKey)
+        .map((id) => _publicStoryOf(byStory[id]!))
+        .toList();
+  }
+
+  List<String> _bookmarkedBy(String userId) => _bookmarks
+      .where((k) => k.startsWith('$userId|'))
+      .map((k) => k.substring(userId.length + 1))
+      .toList();
 
   // -------------------------------------------------------------------------
   // authoring
@@ -514,6 +649,7 @@ class LocalBackend implements Backend {
         id: newId(),
         revisionId: rev.id,
         storagePath: img.storagePath,
+        thumbPath: img.thumbPath,
         sortOrder: img.sortOrder,
         mimeType: img.mimeType,
         byteSize: img.byteSize,
@@ -532,6 +668,7 @@ class LocalBackend implements Backend {
     String? title,
     String? body,
     String? eraText,
+    int? eraStartYear,
     String? locationName,
     double? lat,
     double? lng,
@@ -558,6 +695,16 @@ class LocalBackend implements Backend {
             BackendErrorCode.validation, '年代不可超過 ${Limits.eraMaxLength} 字。');
       }
       rev.eraText = eraText;
+      // Writing 年代 re-derives the decade key, so「1970 年代」lands in the
+      // 1970s filter with no extra call, and clearing the year out of the text
+      // clears the key too. An explicit eraStartYear below still wins.
+      rev.eraStartYear = parseEraStartYear(eraText);
+    }
+    if (eraStartYear != null) {
+      if (eraStartYear < 1800 || eraStartYear > 2100) {
+        throw BackendException(BackendErrorCode.validation, '不合法的年份。');
+      }
+      rev.eraStartYear = eraStartYear;
     }
     if (locationName != null) {
       if (locationName.length > Limits.locationNameMaxLength) {
@@ -575,31 +722,13 @@ class LocalBackend implements Backend {
     }
     if (precision != null) rev.locationPrecision = precision;
     if (rev.exactLat != null && rev.exactLng != null) {
-      final p = _blur(rev.exactLat!, rev.exactLng!, rev.locationPrecision);
+      final p = blurLocation(rev.exactLat!, rev.exactLng!, rev.locationPrecision);
       rev.publicLat = p.$1;
       rev.publicLng = p.$2;
     }
     await _save();
     return rev;
   }
-
-  /// Fixed-grid snapping, never per-load jitter, so a blurred pin is stable
-  /// across reloads and clusters cleanly (spec §03.5 位置隱私).
-  static (double, double) _blur(double lat, double lng, LocationPrecision p) {
-    switch (p) {
-      case LocationPrecision.exact:
-        return (lat, lng);
-      case LocationPrecision.approximate:
-        return _snap(lat, lng, 0.003); // ~300 m grid centre
-      case LocationPrecision.district:
-        return _snap(lat, lng, 0.02); // ~2 km grid centre
-    }
-  }
-
-  static (double, double) _snap(double lat, double lng, double cell) => (
-        ((lat / cell).floor() + 0.5) * cell,
-        ((lng / cell).floor() + 0.5) * cell,
-      );
 
   @override
   Future<void> deleteDraft(String revisionId) async {
@@ -664,10 +793,20 @@ class LocalBackend implements Backend {
     final storagePath = '${me.id}/${rev.storyId}/${rev.id}/$imageId.jpg';
     await _store.writeImage(storagePath, image.bytes);
 
+    // The wall thumbnail lives beside the original, same ownership scope
+    // (spec §6.4 a). Absent when the caller built the ProcessedImage by hand.
+    String? thumbPath;
+    final thumbBytes = image.thumbBytes;
+    if (thumbBytes != null) {
+      thumbPath = '${me.id}/${rev.storyId}/${rev.id}/${imageId}_thumb.jpg';
+      await _store.writeImage(thumbPath, thumbBytes);
+    }
+
     final record = StoryImage(
       id: imageId,
       revisionId: revisionId,
       storagePath: storagePath,
+      thumbPath: thumbPath,
       sortOrder: existing.isEmpty ? 0 : existing.last.sortOrder + 1,
       mimeType: 'image/jpeg',
       byteSize: image.bytes.length,
@@ -1074,11 +1213,18 @@ class LocalBackend implements Backend {
       ('師大夜市的書店', '1990 年代', '師大路', 25.0246, 121.5290, '二樓的舊書店，老闆會幫你留想找的書。'),
       ('松山菸廠的煙囪', '1985 年', '松山', 25.0440, 121.5606, '下班的鈴聲一響，整條路都是騎腳踏車的人。'),
       ('基隆路的鐵道', '1979 年', '基隆路', 25.0257, 121.5450, '平交道的柵欄放下時，我們就數著車廂玩。'),
+      // No 年代 at all: exercises「年代未填」— absent from every decade
+      // filter, present under 全部年代 (spec §5.2).
+      ('南機場公寓的樓梯間', '', '南機場', 25.0323, 121.4980, '樓梯間永遠有人在下棋，收音機開得很大聲。'),
     ];
 
+    // Staggered one day apart, newest first, so the wall's
+    // `submittedAt desc` order is deterministic and pageable.
+    final seededAt = DateTime.now();
+    var day = 0;
     for (final (title, era, place, lat, lng, body) in seeds) {
       final story = Story(id: newId(), authorId: author.id, createdAt: DateTime.now());
-      final blurred = _blur(lat, lng, LocationPrecision.approximate);
+      final blurred = blurLocation(lat, lng, LocationPrecision.approximate);
       final rev = StoryRevision(
         id: newId(),
         storyId: story.id,
@@ -1088,12 +1234,14 @@ class LocalBackend implements Backend {
         title: title,
         body: body,
         eraText: era,
+        eraStartYear: parseEraStartYear(era),
         locationName: place,
         exactLat: lat,
         exactLng: lng,
         publicLat: blurred.$1,
         publicLng: blurred.$2,
         moderationStatus: ModerationStatus.approved,
+        submittedAt: seededAt.subtract(Duration(days: day++)),
       );
       story.currentPublishedRevisionId = rev.id;
       _stories[story.id] = story;
@@ -1106,7 +1254,7 @@ class LocalBackend implements Backend {
     // Kept comfortably inside the default camera viewport: at 121.5654 the
     // blurred pin landed within 4e-6 degrees of the initial east edge, so it
     // flickered in and out of the launch view.
-    final pendingBlur = _blur(25.0330, 121.5580, LocationPrecision.approximate);
+    final pendingBlur = blurLocation(25.0330, 121.5580, LocationPrecision.approximate);
     final pendingRev = StoryRevision(
       id: newId(),
       storyId: pendingStory.id,
@@ -1116,6 +1264,7 @@ class LocalBackend implements Backend {
       title: '信義計畫區還是稻田的時候',
       body: '國小的遠足走過這片田，現在整片都是高樓了。',
       eraText: '1972 年',
+      eraStartYear: 1972,
       locationName: '信義區',
       exactLat: 25.0330,
       exactLng: 121.5580,

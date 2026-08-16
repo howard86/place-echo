@@ -15,6 +15,7 @@ class AppState extends ChangeNotifier {
 
   Profile? _profile;
   Set<String> _blockedUserIds = {};
+  Set<String> _bookmarkedStoryIds = {};
   String? _lastOtpCode;
 
   Profile? get profile => _profile;
@@ -22,6 +23,7 @@ class AppState extends ChangeNotifier {
   bool get isSignedIn => backend.currentSession != null;
   bool get isAdmin => _profile?.isAdmin ?? false;
   Set<String> get blockedUserIds => _blockedUserIds;
+  Set<String> get bookmarkedStoryIds => _bookmarkedStoryIds;
 
   /// The OTP most recently issued, surfaced in-app because no SMTP provider is
   /// in scope. See [LocalBackend.requestOtp].
@@ -35,10 +37,20 @@ class AppState extends ChangeNotifier {
     if (!isSignedIn) {
       _profile = null;
       _blockedUserIds = {};
+      _bookmarkedStoryIds = {};
     } else {
       _profile = await backend.myProfile();
       _blockedUserIds = await backend.listBlockedUserIds();
+      _bookmarkedStoryIds = await backend.listBookmarkIds();
     }
+    notifyListeners();
+  }
+
+  /// Toggles the bookmark server-side, then re-syncs the cached set from the
+  /// backend rather than guessing what it did.
+  Future<void> toggleBookmark(String storyId) async {
+    await backend.toggleBookmark(storyId);
+    _bookmarkedStoryIds = await backend.listBookmarkIds();
     notifyListeners();
   }
 

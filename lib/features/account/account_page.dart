@@ -3,7 +3,12 @@ import 'package:flutter/material.dart';
 import '../../core/app_state.dart';
 import '../../core/models.dart';
 import '../../core/ui.dart';
+import '../../core/widgets.dart';
+import '../../theme.dart';
+import '../admin/admin_page.dart';
 import '../auth/sign_in_page.dart';
+import '../stories/my_stories_page.dart';
+import 'bookmarks_page.dart';
 import 'policy_page.dart';
 
 const String _placeholderNotice =
@@ -48,19 +53,23 @@ const String _contactAndAppeals = '''
 
 $_placeholderNotice''';
 
-/// 帳號 — profile, blocked-user management, sign-out/deletion and the
-/// policy entries that must stay readable without an account.
-class AccountPage extends StatefulWidget {
-  const AccountPage({super.key});
+/// 我的 (spec §4 頁 07) — profile, the three counters, every account-scoped
+/// destination, and the policy entries that must stay readable without an
+/// account. Pushed from the wall's avatar; it is not a tab.
+class AccountHubPage extends StatefulWidget {
+  const AccountHubPage({super.key});
 
   @override
-  State<AccountPage> createState() => _AccountPageState();
+  State<AccountHubPage> createState() => _AccountHubPageState();
 }
 
-class _AccountPageState extends State<AccountPage> {
+class _AccountHubPageState extends State<AccountHubPage> {
   final _displayNameController = TextEditingController();
   String? _syncedProfileId;
-  bool _savingName = false;
+
+  /// Backs the 已發布／待審 counters. One `listMyStories()` for both.
+  Future<List<MyStoryEntry>>? _statsFuture;
+  Future<int>? _bookmarkCountFuture;
 
   @override
   void dispose() {
@@ -82,32 +91,62 @@ class _AccountPageState extends State<AccountPage> {
     }
   }
 
+  void _reloadStats() {
+    final backend = AppState.read(context).backend;
+    setState(() {
+      _statsFuture = backend.listMyStories();
+      _bookmarkCountFuture = backend.listBookmarks().then((b) => b.length);
+    });
+  }
+
   Future<void> _signIn(BuildContext context) async {
     final ok = await ensureSignedIn(context);
     if (ok && context.mounted) {
       await AppState.read(context).refresh();
+      if (mounted) _reloadStats();
     }
+  }
+
+  /// 就地編輯：the name row's edit icon opens this, so no field sits on the
+  /// page waiting to be saved.
+  Future<void> _editDisplayName(BuildContext context) async {
+    final before = _displayNameController.text;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('顯示名稱'),
+        content: TextField(
+          controller: _displayNameController,
+          autofocus: true,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('儲存'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+    if (confirmed != true) {
+      _displayNameController.text = before;
+      return;
+    }
+    await _saveDisplayName(context);
   }
 
   Future<void> _saveDisplayName(BuildContext context) async {
     final state = AppState.read(context);
     final name = _displayNameController.text;
-    setState(() => _savingName = true);
     final ok = await runAction(
       context,
       () => state.backend.updateDisplayName(name),
       successMessage: '顯示名稱已更新。',
-    );
-    if (ok) await state.refresh();
-    if (mounted) setState(() => _savingName = false);
-  }
-
-  Future<void> _unblock(BuildContext context, String userId) async {
-    final state = AppState.read(context);
-    final ok = await runAction(
-      context,
-      () => state.backend.unblockUser(userId),
-      successMessage: '已解除封鎖。',
     );
     if (ok) await state.refresh();
   }
@@ -176,43 +215,45 @@ class _AccountPageState extends State<AccountPage> {
     }
   }
 
+  Future<void> _push(Widget page) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+    if (mounted) _reloadStats();
+  }
+
   void _openPolicy(BuildContext context, String title, String body) {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => PolicyPage(title: title, body: body)),
     );
   }
 
-  List<Widget> _policyTiles(BuildContext context) => [
-        Card(
-          child: Column(
-            children: [
-              ListTile(
-                title: const Text('社群規範'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _openPolicy(context, '社群規範', _communityGuidelines),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                title: const Text('隱私權政策'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _openPolicy(context, '隱私權政策', _privacyPolicy),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                title: const Text('使用者條款'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _openPolicy(context, '使用者條款', _termsOfService),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                title: const Text('聯絡與申訴方式'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _openPolicy(context, '聯絡與申訴方式', _contactAndAppeals),
-              ),
-            ],
-          ),
+  /// The four policy entries stay directly on this page: each title is its own
+  /// tappable row (spec §07 draws them as one line, but they are four).
+  Widget _policyPanel(BuildContext context) => Panel(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            _HubRow(
+              label: '社群規範',
+              onTap: () => _openPolicy(context, '社群規範', _communityGuidelines),
+            ),
+            const Divider(height: 1, indent: 16),
+            _HubRow(
+              label: '隱私權政策',
+              onTap: () => _openPolicy(context, '隱私權政策', _privacyPolicy),
+            ),
+            const Divider(height: 1, indent: 16),
+            _HubRow(
+              label: '使用者條款',
+              onTap: () => _openPolicy(context, '使用者條款', _termsOfService),
+            ),
+            const Divider(height: 1, indent: 16),
+            _HubRow(
+              label: '聯絡與申訴方式',
+              onTap: () => _openPolicy(context, '聯絡與申訴方式', _contactAndAppeals),
+            ),
+          ],
         ),
-      ];
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -221,15 +262,16 @@ class _AccountPageState extends State<AccountPage> {
 
     if (!state.isSignedIn || profile == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('帳號')),
+        appBar: AppBar(title: const MicroLabel('MY ACCOUNT')),
         body: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
           children: [
-            Text('地方記憶地圖', style: Theme.of(context).textTheme.titleLarge),
+            Text('瀏覽不需要登入', style: WallText.pageTitle),
             const SizedBox(height: 8),
             const Text(
               '地方記憶地圖讓你在地圖上留下屬於地方的故事與回憶：任何人都可以瀏覽'
               '公開的故事，登入後即可投稿、管理自己的內容。',
+              style: WallText.body,
             ),
             const SizedBox(height: 20),
             FilledButton(
@@ -237,77 +279,76 @@ class _AccountPageState extends State<AccountPage> {
               child: const Text('登入'),
             ),
             const SizedBox(height: 32),
-            Text('政策與說明', style: Theme.of(context).textTheme.titleMedium),
+            const MicroLabel('POLICIES'),
             const SizedBox(height: 8),
-            ..._policyTiles(context),
+            _policyPanel(context),
           ],
         ),
       );
     }
 
     _syncDisplayName(profile);
+    _statsFuture ??= state.backend.listMyStories();
+    _bookmarkCountFuture ??=
+        state.backend.listBookmarks().then((b) => b.length);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('帳號')),
+      appBar: AppBar(title: const MicroLabel('MY ACCOUNT')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(profile.email, style: Theme.of(context).textTheme.bodyLarge),
-                  const SizedBox(height: 4),
-                  Text(profile.isAdmin ? '管理員' : '一般使用者',
-                      style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: 16),
-                  const Text('顯示名稱'),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _displayNameController,
-                          decoration: const InputDecoration(border: OutlineInputBorder()),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _savingName ? null : () => _saveDisplayName(context),
-                        child: Text(_savingName ? '儲存中…' : '儲存'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+          _ProfileHeader(
+            profile: profile,
+            onEdit: () => _editDisplayName(context),
+          ),
+          const SizedBox(height: 20),
+          _StatsPanel(
+            future: _statsFuture,
+            // Not bookmarkedStoryIds.length: that cache is unfiltered on
+            // purpose (the 收藏 toggle must stay correct on a story that has
+            // since been taken down), but the 收藏 page lists only visible
+            // ones. Counting the cache made the hub disagree with the page.
+            bookmarkCountFuture: _bookmarkCountFuture,
+          ),
+          const SizedBox(height: 20),
+          Panel(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                _HubRow(
+                  label: '我的投稿',
+                  onTap: () => _push(const MyStoriesPage()),
+                ),
+                const Divider(height: 1, indent: 16),
+                _HubRow(
+                  label: '收藏',
+                  onTap: () => _push(const BookmarksPage()),
+                ),
+                const Divider(height: 1, indent: 16),
+                _HubRow(
+                  label: '已封鎖的投稿者',
+                  onTap: () => _push(const BlockedAuthorsPage()),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 24),
-          Text('已封鎖的投稿者', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 20),
+          const MicroLabel('POLICIES'),
           const SizedBox(height: 8),
-          if (state.blockedUserIds.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text('目前沒有封鎖任何投稿者。'),
-            )
-          else
-            for (final id in state.blockedUserIds)
-              Card(
-                child: ListTile(
-                  title: Text('已封鎖的投稿者　#${id.length <= 8 ? id : id.substring(0, 8)}'),
-                  trailing: TextButton(
-                    onPressed: () => _unblock(context, id),
-                    child: const Text('解除封鎖'),
-                  ),
-                ),
+          _policyPanel(context),
+          if (state.isAdmin) ...[
+            const SizedBox(height: 20),
+            // The row is admin-only for navigation's sake; AdminPage guards
+            // itself and every backend call re-checks the role server-side.
+            Panel(
+              padding: EdgeInsets.zero,
+              child: _HubRow(
+                label: '審核',
+                onTap: () => _push(const AdminPage()),
               ),
-          const SizedBox(height: 24),
-          Text('政策與說明', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          ..._policyTiles(context),
-          const SizedBox(height: 24),
+            ),
+          ],
+          const SizedBox(height: 28),
           OutlinedButton(
             onPressed: () => _signOut(context),
             child: const Text('登出'),
@@ -323,6 +364,198 @@ class _AccountPageState extends State<AccountPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 頭像＋顯示名稱＋email＋角色. Email and role are deliberately two separate
+/// `Text` widgets — the integration suite finds each on its own.
+class _ProfileHeader extends StatelessWidget {
+  const _ProfileHeader({required this.profile, required this.onEdit});
+
+  final Profile profile;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = profile.displayName;
+    final initial = name.isEmpty ? '·' : name.characters.first;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 56,
+          height: 56,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: WallColors.surfaceContainerHigh,
+            shape: BoxShape.circle,
+          ),
+          child: Text(initial, style: WallText.sectionTitle),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name, style: WallText.sectionTitle),
+              Text(profile.email, style: WallText.secondary),
+              Text(
+                profile.isAdmin ? '管理員' : '一般使用者',
+                style: WallText.secondary,
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          onPressed: onEdit,
+          tooltip: '編輯顯示名稱',
+          icon: const Icon(Icons.edit_outlined, size: 20),
+        ),
+      ],
+    );
+  }
+}
+
+/// 已發布 / 待審 / 收藏. The first two are aggregated from `listMyStories()`
+/// with the same label mapping 我的投稿 uses for its chips.
+class _StatsPanel extends StatelessWidget {
+  const _StatsPanel({required this.future, required this.bookmarkCountFuture});
+
+  final Future<List<MyStoryEntry>>? future;
+  final Future<int>? bookmarkCountFuture;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<MyStoryEntry>>(
+      future: future,
+      builder: (context, snapshot) {
+        final data = snapshot.data;
+        final published = data
+            ?.where((e) => matchesStatusFilter(StoryFilter.published, e))
+            .length;
+        final pending = data
+            ?.where((e) => matchesStatusFilter(StoryFilter.pending, e))
+            .length;
+        return Panel(
+          child: Row(
+            children: [
+              Expanded(child: _Stat(label: '已發布', value: published)),
+              Expanded(child: _Stat(label: '待審', value: pending)),
+              Expanded(
+                child: FutureBuilder<int>(
+                  future: bookmarkCountFuture,
+                  builder: (context, snap) =>
+                      _Stat(label: '收藏', value: snap.data),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({required this.label, required this.value});
+
+  final String label;
+  final int? value;
+
+  @override
+  Widget build(BuildContext context) {
+    // No Expanded here: the caller supplies it, so this can sit inside a
+    // FutureBuilder without detaching Expanded from its Row.
+    return Column(
+      children: [
+        Text(
+          value == null ? '—' : '$value',
+          style: WallText.sectionTitle.copyWith(color: wallScheme.primary),
+        ),
+        Text(label, style: WallText.secondary),
+      ],
+    );
+  }
+}
+
+/// A 56-high navigation row. The whole row is the hit box.
+class _HubRow extends StatelessWidget {
+  const _HubRow({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              Expanded(child: Text(label, style: WallText.tileTitle)),
+              const Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: WallColors.chipUnselected,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 已封鎖的投稿者 — its own page now that the hub is a list of destinations.
+class BlockedAuthorsPage extends StatelessWidget {
+  const BlockedAuthorsPage({super.key});
+
+  Future<void> _unblock(BuildContext context, String userId) async {
+    final state = AppState.read(context);
+    final ok = await runAction(
+      context,
+      () => state.backend.unblockUser(userId),
+      successMessage: '已解除封鎖。',
+    );
+    if (ok) await state.refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blocked = AppState.of(context).blockedUserIds.toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('已封鎖的投稿者')),
+      body: blocked.isEmpty
+          ? const EmptyState(message: '目前沒有封鎖任何投稿者。')
+          : ListView.separated(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+              itemCount: blocked.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (context, i) {
+                final id = blocked[i];
+                return Panel(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '已封鎖的投稿者　#${id.length <= 8 ? id : id.substring(0, 8)}',
+                          style: WallText.body,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => _unblock(context, id),
+                        child: const Text('解除封鎖'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
     );
   }
 }

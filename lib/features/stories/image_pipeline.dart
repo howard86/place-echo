@@ -68,5 +68,20 @@ ProcessedImage processImageBytes(Uint8List bytes) {
     width: resized.width,
     height: resized.height,
     mimeType: 'image/jpeg',
+    thumbBytes: _encodeThumb(resized, out),
   );
+}
+
+/// The wall shows up to 30 tiles at once, so it gets a 480px derivative
+/// instead of the 2048px original (spec §6.4 a). Encoded from the same
+/// already-EXIF-cleared buffer, so the thumbnail can't reintroduce metadata.
+Uint8List _encodeThumb(img.Image resized, Uint8List full) {
+  final longEdge =
+      resized.width > resized.height ? resized.width : resized.height;
+  // Already smaller than a thumbnail: re-encoding would only lose quality.
+  if (longEdge <= Limits.thumbLongEdge) return full;
+  final thumb = resized.width >= resized.height
+      ? img.copyResize(resized, width: Limits.thumbLongEdge)
+      : img.copyResize(resized, height: Limits.thumbLongEdge);
+  return img.encodeJpg(thumb, quality: 80);
 }

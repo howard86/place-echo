@@ -517,6 +517,196 @@ void main() {
   });
 
   // ---------------------------------------------------------------------
+  group('記憶牆與收藏', () {
+    // The seed stories sit around Taipei, so the fixtures below are published
+    // there too: one legal viewport (1 deg², well under maxBoundsAreaDeg2)
+    // then covers everything either API can possibly return, which is what
+    // makes the set-equality assertion below meaningful.
+    const taipei = MapBounds(south: 24.5, west: 121.0, north: 25.5, east: 122.0);
+
+    test('listWall 與 queryMapFeatures 的可見故事集合完全一致（含封鎖）', () async {
+      final blocked = await publishStory(backend,
+          authorEmail: freshEmail(), title: '被封鎖作者', lat: 25.01, lng: 121.51);
+      final visible = await publishStory(backend,
+          authorEmail: freshEmail(), title: '可見', lat: 25.02, lng: 121.52);
+
+      // draft only, never submitted.
+      await signInAsFreshUser(backend);
+      final draft = await backend.createDraft();
+      await backend.updateDraft(draft.id,
+          title: '草稿', body: 'x', lat: 25.03, lng: 121.53);
+
+      // submitted but not approved.
+      await signInAsFreshUser(backend);
+      final pending = await backend.createDraft();
+      await backend.updateDraft(pending.id,
+          title: '待審', body: 'x', lat: 25.04, lng: 121.54);
+      await backend.submitRevision(pending.id);
+
+      final suspended = await publishStory(backend,
+          authorEmail: freshEmail(), title: '已下架', lat: 25.05, lng: 121.55);
+      await signInAsAdmin(backend);
+      await backend.suspendStory(suspended.storyId, '違規');
+
+      final deleted = await publishStory(backend,
+          authorEmail: freshEmail(), title: '已刪除', lat: 25.06, lng: 121.56);
+      await signInAsAdmin(backend);
+      await backend.softDeleteStory(deleted.storyId, '違規');
+
+      await signInAsFreshUser(backend);
+      await backend.blockUser(blocked.authorId);
+
+      final wall = await backend.listWall(limit: Limits.maxMapFeatures);
+      final map = await backend.queryMapFeatures(taipei, 18);
+
+      // The whole point of §5.2「已封鎖作者」: the wall applies blocks on the
+      // server, exactly like the map, so no empty tile can ever appear.
+      expect(
+        wall.map((w) => w.storyId).toSet(),
+        map.map((f) => f.storyId).toSet(),
+      );
+      expect(wall.any((w) => w.storyId == visible.storyId), isTrue);
+      for (final hidden in [
+        blocked.storyId,
+        suspended.storyId,
+        deleted.storyId,
+        draft.storyId,
+        pending.storyId,
+      ]) {
+        expect(wall.any((w) => w.storyId == hidden), isFalse);
+      }
+
+      // An unrelated third user sees the blocked author again — on both.
+      await signInAsFreshUser(backend);
+      final otherWall = await backend.listWall(limit: Limits.maxMapFeatures);
+      expect(otherWall.any((w) => w.storyId == blocked.storyId), isTrue);
+      expect(
+        otherWall.map((w) => w.storyId).toSet(),
+        (await backend.queryMapFeatures(taipei, 18)).map((f) => f.storyId).toSet(),
+      );
+    });
+
+    test('listWall 依年代篩選；年代未填的故事只出現在全部年代', () async {
+      final all = await backend.listWall(limit: Limits.maxMapFeatures);
+      final undated = all.singleWhere((w) => w.eraStartYear == null);
+      expect(undated.eraText, isNull);
+
+      final seventies = await backend.listWall(decade: 1970);
+      expect(seventies, isNotEmpty);
+      expect(
+        seventies.every((w) => w.eraStartYear! >= 1970 && w.eraStartYear! < 1980),
+        isTrue,
+      );
+      expect(seventies.any((w) => w.storyId == undated.storyId), isFalse);
+
+      for (final decade in [1960, 1980, 1990]) {
+        final page = await backend.listWall(decade: decade);
+        expect(page.any((w) => w.storyId == undated.storyId), isFalse);
+        expect(
+          page.every((w) => w.eraStartYear! >= decade && w.eraStartYear! < decade + 10),
+          isTrue,
+        );
+      }
+
+      // Every dated story lands in exactly one decade, and the decades plus
+      // the undated one account for the whole wall.
+      final byDecade = <String>{};
+      for (final decade in [1950, 1960, 1970, 1980, 1990, 2000]) {
+        byDecade.addAll(
+          (await backend.listWall(decade: decade)).map((w) => w.storyId),
+        );
+      }
+      expect(byDecade.length, all.length - 1);
+    });
+
+    test('沒有照片的故事回傳 isPlaque；有照片時帶縮圖路徑', () async {
+      final all = await backend.listWall(limit: Limits.maxMapFeatures);
+      expect(all, isNotEmpty);
+      // 種子資料完全沒有圖片 (spec §5.1)，全部都是字牌。
+      expect(all.every((w) => w.isPlaque), isTrue);
+      expect(all.every((w) => w.thumbnailPath == null), isTrue);
+
+      await signInAsFreshUser(backend);
+      final draft = await backend.createDraft();
+      await backend.addImage(draft.id, jpegImage());
+      await backend.updateDraft(draft.id,
+          title: '有照片', body: '內文', lat: 25.07, lng: 121.57);
+      await backend.submitRevision(draft.id);
+      await signInAsAdmin(backend);
+      await backend.approveRevision(draft.id, '核准');
+
+      final withPhoto = (await backend.listWall(limit: Limits.maxMapFeatures))
+          .firstWhere((w) => w.storyId == draft.storyId);
+      expect(withPhoto.isPlaque, isFalse);
+      expect(withPhoto.thumbnailPath, isNotNull);
+    });
+
+    test('parseEraStartYear 只取第一組四位數年份，取不到則為 null', () {
+      const cases = <String, int?>{
+        '1970 年代': 1970,
+        '1975 年': 1975,
+        '西元1988': 1988,
+        '民國六十年': null,
+        '': null,
+        '2001': 2001,
+      };
+      cases.forEach((input, expected) {
+        expect(parseEraStartYear(input), expected, reason: input);
+      });
+    });
+
+    test('toggleBookmark 是切換語意且可重複呼叫；guest 無法收藏', () async {
+      final pub = await publishStory(backend, authorEmail: freshEmail(), lat: 25.08, lng: 121.58);
+
+      await backend.signOut();
+      await expectLater(
+        backend.toggleBookmark(pub.storyId),
+        throwsBackendError(BackendErrorCode.notAuthenticated),
+      );
+      expect(await backend.listBookmarkIds(), isEmpty);
+      expect(await backend.listBookmarks(), isEmpty);
+
+      await signInAsFreshUser(backend);
+      await backend.toggleBookmark(pub.storyId);
+      expect(await backend.listBookmarkIds(), {pub.storyId});
+      expect((await backend.listBookmarks()).single.storyId, pub.storyId);
+
+      // Toggling on twice must not accumulate duplicates, and toggling off
+      // must actually remove it.
+      await backend.toggleBookmark(pub.storyId);
+      expect(await backend.listBookmarkIds(), isEmpty);
+      await backend.toggleBookmark(pub.storyId);
+      await backend.toggleBookmark(pub.storyId);
+      expect(await backend.listBookmarkIds(), isEmpty);
+
+      // Bookmarks are private: another user sees none of this.
+      await backend.toggleBookmark(pub.storyId);
+      await signInAsFreshUser(backend);
+      expect(await backend.listBookmarkIds(), isEmpty);
+    });
+
+    test('已下架的故事仍留在收藏表中，但不再出現在收藏清單', () async {
+      final pub = await publishStory(backend, authorEmail: freshEmail(), lat: 25.09, lng: 121.59);
+      final readerEmail = freshEmail();
+      await signIn(backend, readerEmail);
+      await backend.toggleBookmark(pub.storyId);
+
+      await signInAsAdmin(backend);
+      await backend.suspendStory(pub.storyId, '違規');
+
+      await signIn(backend, readerEmail);
+      expect(await backend.listBookmarkIds(), {pub.storyId});
+      expect(await backend.listBookmarks(), isEmpty);
+
+      // Restoring brings it back without the reader touching anything.
+      await signInAsAdmin(backend);
+      await backend.restoreStory(pub.storyId, '恢復');
+      await signIn(backend, readerEmail);
+      expect((await backend.listBookmarks()).single.storyId, pub.storyId);
+    });
+  });
+
+  // ---------------------------------------------------------------------
   group('檢舉與帳號', () {
     test('使用者可檢舉已發布故事，管理員可在 listReports 看到完整紀錄', () async {
       final pub = await publishStory(backend, authorEmail: freshEmail());

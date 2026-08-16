@@ -7,7 +7,7 @@ same `Backend` interface. This directory is the migration set for the real
 backend the client will eventually be pointed at; see `docs/DEPLOYMENT.md` for
 what that switch involves.
 
-There is still no live Supabase project in this environment, but these four
+There is still no live Supabase project in this environment, but these six
 files have now been run end to end against a real `postgis/postgis:16-3.4`
 Postgres in Docker — see `supabase/test/`:
 
@@ -21,6 +21,9 @@ Postgres in Docker — see `supabase/test/`:
   provides all of this itself; never run this file against one.
 - `supabase/test/01_smoke.sql` — asserts the spec's headline moderation
   semantics against the loaded schema (see "What's now verified" below).
+- `supabase/test/02_wall_smoke.sql` — the same, for the 記憶牆 increment in
+  `0005`/`0006`: block-aware `list_wall()`, decade filtering, keyset paging,
+  and the bookmark toggle.
 
 Reproduce with:
 
@@ -32,7 +35,10 @@ psql -h localhost -p 55432 -U postgres -f supabase/migrations/0001_schema.sql
 psql -h localhost -p 55432 -U postgres -f supabase/migrations/0002_rls.sql
 psql -h localhost -p 55432 -U postgres -f supabase/migrations/0003_rpc.sql
 psql -h localhost -p 55432 -U postgres -f supabase/migrations/0004_storage.sql
+psql -h localhost -p 55432 -U postgres -f supabase/migrations/0005_bookmarks.sql
+psql -h localhost -p 55432 -U postgres -f supabase/migrations/0006_era_start_year.sql
 psql -h localhost -p 55432 -U postgres -f supabase/test/01_smoke.sql
+psql -h localhost -p 55432 -U postgres -f supabase/test/02_wall_smoke.sql
 ```
 
 Still run these against a real project (`supabase db push`, see
@@ -48,6 +54,8 @@ verified" below.
 | `0002_rls.sql` | RLS matrix, `is_admin()`/`is_active_profile()` helpers, policies + grants for all 9 tables |
 | `0003_rpc.sql` | the `security definer` RPCs, `blur_location()`, and the two triggers that depend on it |
 | `0004_storage.sql` | `story-media` bucket + `storage.objects` policies |
+| `0005_bookmarks.sql` | 收藏 table + RLS + `toggle_bookmark()` (記憶牆規格 §6.1) |
+| `0006_era_start_year.sql` | `story_revisions.era_start_year` + backfill, `list_wall()`, `random_story()`, `list_bookmarks()` (記憶牆規格 §6.2/§6.3) |
 
 They must run in this order on a fresh project — later files reference
 objects (`is_admin()`, tables, `blur_location()`) created by earlier ones.
@@ -101,7 +109,7 @@ responsibility, not something this SQL can do on its own. See
 
 ## What's now verified
 
-All four migrations load clean, in order, on a fresh `postgis/postgis:16-3.4`
+All six migrations load clean, in order, on a fresh `postgis/postgis:16-3.4`
 container (behind `supabase/test/00_prelude.sql`'s stand-in scaffolding), and
 `supabase/test/01_smoke.sql` passes against that loaded schema, asserting:
 
@@ -118,6 +126,21 @@ container (behind `supabase/test/00_prelude.sql`'s stand-in scaffolding), and
   over-large bbox respectively.
 - `blur_location` is stable: the same input point produces the identical
   output point across two calls.
+
+`supabase/test/02_wall_smoke.sql` covers the 記憶牆 increment on the same
+loaded schema:
+
+- `list_wall` hides a blocked author's stories from the blocker, server-side
+  (記憶牆規格 §5.2) — the same predicate `map_features` uses.
+- `decade` filtering keeps only `era_start_year` in `[decade, decade+10)`, and
+  a story with no parseable 年代 appears under 全部年代 only.
+- Keyset paging honours `limit`, and the page after a cursor neither repeats
+  nor skips a row; a malformed cursor and `limit < 1` both raise
+  `VALIDATION`.
+- `toggle_bookmark` toggles, refuses a story the caller cannot read
+  (`NOT_FOUND`), and a suspended story stays in `bookmarks` while dropping out
+  of `list_bookmarks`. `random_story` returns NULL — not an error — for an
+  empty decade.
 
 Two real defects surfaced running this for the first time and were fixed in
 the migration files (not just the test harness):

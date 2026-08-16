@@ -141,6 +141,7 @@ class StoryRevision {
     this.moderationStatus = ModerationStatus.draft,
     this.moderationNote,
     this.submittedAt,
+    this.eraStartYear,
   });
 
   final String id;
@@ -160,6 +161,12 @@ class StoryRevision {
   ModerationStatus moderationStatus;
   String? moderationNote;
   DateTime? submittedAt;
+
+  /// First year of [eraText], for the wall's decade filter (spec §6.3). Null
+  /// when the author's free text carries no parseable year — such a story is
+  /// absent from every decade filter but still appears under 全部年代.
+  /// [eraText] stays the only thing ever displayed.
+  int? eraStartYear;
 
   bool get isEditable => moderationStatus == ModerationStatus.draft;
 
@@ -181,6 +188,7 @@ class StoryRevision {
         'moderation_status': moderationStatus.name,
         'moderation_note': moderationNote,
         'submitted_at': submittedAt?.toIso8601String(),
+        'era_start_year': eraStartYear,
       };
 
   factory StoryRevision.fromJson(Map<String, dynamic> j) => StoryRevision(
@@ -203,6 +211,9 @@ class StoryRevision {
             j['moderation_status'] as String?, ModerationStatus.draft),
         moderationNote: j['moderation_note'] as String?,
         submittedAt: DateTime.tryParse(j['submitted_at'] as String? ?? ''),
+        // Absent in stores written before spec §6.3 — decodes to null, which
+        // is exactly「年代未填」.
+        eraStartYear: (j['era_start_year'] as num?)?.toInt(),
       );
 }
 
@@ -217,11 +228,17 @@ class StoryImage {
     required this.width,
     required this.height,
     this.processingStatus = ImageStatus.staging,
+    this.thumbPath,
   });
 
   final String id;
   final String revisionId;
   final String storagePath;
+
+  /// 480px-long-edge derivative written beside [storagePath] (spec §6.4 a),
+  /// so a 30-tile wall never pulls 30 full-size JPEGs. Null for rows written
+  /// before this existed; callers fall back to [storagePath].
+  final String? thumbPath;
   int sortOrder;
   final String mimeType;
   final int byteSize;
@@ -239,6 +256,7 @@ class StoryImage {
         'width': width,
         'height': height,
         'processing_status': processingStatus.name,
+        'thumb_path': thumbPath,
       };
 
   factory StoryImage.fromJson(Map<String, dynamic> j) => StoryImage(
@@ -252,6 +270,7 @@ class StoryImage {
         height: j['height'] as int,
         processingStatus: _enumOf(
             ImageStatus.values, j['processing_status'] as String?, ImageStatus.staging),
+        thumbPath: j['thumb_path'] as String?,
       );
 }
 
@@ -410,6 +429,73 @@ class MapFeature {
   final String? thumbnailPath;
 
   bool get isCluster => featureType == MapFeatureType.cluster;
+}
+
+/// The public coordinate for an exact one, at the given precision
+/// (spec §03.5 位置隱私).
+///
+/// Fixed-grid snapping, never per-load jitter, so a blurred pin is stable
+/// across reloads and clusters cleanly. This is the single implementation:
+/// the backend calls it before persisting `publicLat`/`publicLng`, and the
+/// 選擇地點 page calls it to show the exact→public comparison. Never
+/// re-derive this maths anywhere else — a second copy that drifts is a
+/// privacy leak, not a rendering bug.
+(double, double) blurLocation(double lat, double lng, LocationPrecision p) {
+  switch (p) {
+    case LocationPrecision.exact:
+      return (lat, lng);
+    case LocationPrecision.approximate:
+      return _snap(lat, lng, 0.003); // ~300 m grid centre
+    case LocationPrecision.district:
+      return _snap(lat, lng, 0.02); // ~2 km grid centre
+  }
+}
+
+(double, double) _snap(double lat, double lng, double cell) => (
+      ((lat / cell).floor() + 0.5) * cell,
+      ((lng / cell).floor() + 0.5) * cell,
+    );
+
+/// One tile of the 記憶牆 (spec §6.2). A public projection at the same trust
+/// level as [MapFeature]: no exact location, no moderation note, no
+/// unpublished text.
+class WallItem {
+  const WallItem({
+    required this.storyId,
+    required this.title,
+    required this.locationName,
+    required this.authorName,
+    this.eraText,
+    this.thumbnailPath,
+    this.eraStartYear,
+    required this.cursor,
+  });
+
+  final String storyId;
+  final String title;
+  final String locationName;
+  final String authorName;
+  final String? eraText;
+  final String? thumbnailPath;
+  final int? eraStartYear;
+
+  /// Opaque paging token for this row; pass the last row's value back as
+  /// `listWall(cursor:)`. Format `"<iso8601>|<storyId>"`.
+  final String cursor;
+
+  /// Stable tile height (spec §2 WallTile): no photo -> 字牌 tile, 120 high.
+  bool get isPlaque => thumbnailPath == null;
+}
+
+/// First 4-digit year in free-text era copy, or null when there is none
+/// (spec §6.3):「1970 年代」-> 1970,「1975 年」-> 1975,「民國六十年」-> null.
+///
+/// Same expression as the SQL backfill in
+/// `supabase/migrations/0006_era_start_year.sql`, deliberately — the two must
+/// agree on every string a user can type.
+int? parseEraStartYear(String eraText) {
+  final m = RegExp(r'1[89]\d{2}|20\d{2}').firstMatch(eraText);
+  return m == null ? null : int.parse(m.group(0)!);
 }
 
 /// Public projection of a story: published revision only.

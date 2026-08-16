@@ -17,26 +17,23 @@
 // Session state is NOT persisted (LocalBackend never writes `_session` to
 // disk), so every fresh `app.main()` call below starts signed out.
 //
-// Finder scoping note: `AppShell` mounts every bottom-nav page inside an
-// `IndexedStack`, which keeps *all* pages built as real Elements (not
-// lazily) but skips non-selected ones from default finders (they're wrapped
-// in a `Visibility`-style scope, and `find.*` defaults to `skipOffstage:
-// true`). So e.g. the guest '登入' button exists in the Element tree on both
-// 我的投稿 and 帳號 simultaneously, but only the one on the *currently
-// selected* tab is findable/tappable. Every finder below that could
-// otherwise collide across pages is scoped to its owning page widget
-// (`find.descendant(of: find.byType(AccountPage), ...)` etc.), and every
-// action that needs a page's content also switches to that tab first. For
+// Navigation shape: `AppShell` is a two-page `IndexedStack` (記憶牆 · 地圖)
+// under a floating `BrowsePill`; 記憶牆 is the landing page. 投稿 is a pill
+// *action*, not a page — it signs in, opens a draft and pushes 快速捕捉.
+// Everything else (我的投稿 / 收藏 / 政策 / 審核 / 登出) lives in the account
+// layer, pushed from the wall's top-right avatar as `AccountHubPage`.
+//
+// Finder scoping note: the `IndexedStack` keeps both browse pages built as
+// real Elements (not lazily) but marks the non-selected one offstage, and
+// `find.*` defaults to `skipOffstage: true` — so `find.byType(MapPage)` finds
+// nothing until 地圖 is selected. The same is true of a page that has a
+// pushed route on top of it: `MaterialPageRoute` is opaque, so the wall (and
+// its avatar) genuinely vanishes from default finders while the account layer
+// is open. [returnToWall] relies on exactly that. Every finder below that
+// could otherwise collide across pages is scoped to its owning page widget
+// (`find.descendant(of: find.byType(AccountHubPage), ...)` etc.). For
 // dialogs, scope to `find.byType(AlertDialog)` instead (dialogs live in the
 // root Overlay, not under the page that opened them).
-//
-// Known app quirk this ran into: `AppShell`'s selected-tab index is a plain
-// int into a destinations list whose *length* changes when `isAdmin` flips
-// (審核 is inserted before 帳號). Signing in as admin while already on 帳號
-// (index 2 of 3) leaves the index unchanged at 2, which now points at 審核
-// (index 2 of 4) — the visible tab silently jumps to 審核 right after
-// sign-in, with no tap. `signInFromAccountTab` below re-selects 帳號
-// explicitly afterwards so assertions are deterministic regardless.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -45,82 +42,106 @@ import 'package:integration_test/integration_test.dart';
 
 import 'package:place_echo/core/app_state.dart';
 import 'package:place_echo/core/backend.dart';
+import 'package:place_echo/core/widgets.dart';
 import 'package:place_echo/features/account/account_page.dart';
 import 'package:place_echo/features/account/policy_page.dart';
 import 'package:place_echo/features/admin/admin_page.dart';
 import 'package:place_echo/features/auth/sign_in_page.dart';
 import 'package:place_echo/features/map/map_page.dart';
-import 'package:place_echo/features/stories/compose_page.dart';
 import 'package:place_echo/features/stories/my_stories_page.dart';
+import 'package:place_echo/features/stories/quick_capture_page.dart';
 import 'package:place_echo/features/stories/story_detail_page.dart';
+import 'package:place_echo/features/stories/submit_review_page.dart';
+import 'package:place_echo/features/wall/wall_page.dart';
 import 'package:place_echo/main.dart' as app;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   group('地方記憶地圖 MVP acceptance flows', () {
-    testWidgets('訪客瀏覽: map loads with the 8 seeded published stories', (
+    testWidgets('訪客瀏覽: wall lands first, map loads the 8 seeded published stories', (
       tester,
     ) async {
       await launchApp(tester);
 
+      // 記憶牆 is the landing page; 地圖 is built but offstage until selected.
+      expect(find.byType(WallPage), findsOneWidget);
+      expect(find.byType(MapPage), findsNothing);
+
+      await browseTab(tester, '地圖');
       expect(find.byType(MapPage), findsOneWidget);
       // Pending seed story '信義計畫區還是稻田的時候' must not be counted.
       await waitForMapCount(tester, 8);
-      // Guests never get a 審核 tab.
-      expect(navTab('審核'), findsNothing);
+
+      // Guests never get a 審核 entry. It is a row in the account layer now,
+      // and the guest hub is short enough to fit on one screen unscrolled.
+      await browseTab(tester, '記憶牆');
+      await openAccountHub(tester);
+      expect(
+        find.descendant(
+          of: find.byType(AccountHubPage),
+          matching: find.text('審核'),
+        ),
+        findsNothing,
+      );
     });
 
-    testWidgets('訪客不能投稿: compose FAB routes to sign-in, not a draft editor', (
+    testWidgets('訪客不能投稿: the 投稿 pill routes to sign-in, not a draft editor', (
       tester,
     ) async {
       await launchApp(tester);
 
+      // The compose entry point is the pill's third segment now; its tooltip
+      // is deliberately 新增故事 (not its 投稿 label) so this finder survived
+      // the FAB's removal.
       await tester.tap(find.byTooltip('新增故事'));
-      await tester.pumpAndSettle();
+      await settle(tester);
 
       expect(find.byType(SignInPage), findsOneWidget);
-      expect(find.byType(ComposePage), findsNothing);
-      expect(find.text('編輯故事'), findsNothing);
+      expect(find.byType(QuickCapturePage), findsNothing);
+      expect(find.byType(SubmitReviewPage), findsNothing);
+      // 快速捕捉's heading — no draft editor was opened behind the sign-in.
+      expect(find.text('先寫一句就好。'), findsNothing);
     });
 
-    testWidgets('登入: admin OTP sign-in reveals the 審核 tab', (tester) async {
+    testWidgets('登入: admin OTP sign-in reveals the 審核 row', (tester) async {
       await launchApp(tester);
 
-      expect(navTab('審核'), findsNothing);
-      await signInFromAccountTab(tester, 'admin@example.com');
-      expect(navTab('審核'), findsOneWidget);
+      await openAccountHub(tester);
+      final hub = find.byType(AccountHubPage);
+      expect(find.descendant(of: hub, matching: find.text('審核')), findsNothing);
 
-      final account = find.byType(AccountPage);
+      await signInOnAccountHub(tester, 'admin@example.com');
       expect(
-        find.descendant(of: account, matching: find.text('admin@example.com')),
+        find.descendant(of: hub, matching: find.text('審核')),
         findsOneWidget,
       );
       expect(
-        find.descendant(of: account, matching: find.text('管理員')),
+        find.descendant(of: hub, matching: find.text('admin@example.com')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: hub, matching: find.text('管理員')),
         findsOneWidget,
       );
     });
 
     testWidgets('帳號: signed-in profile and policy entries', (tester) async {
       await launchApp(tester);
-      await signInFromAccountTab(tester, 'user@example.com');
+      await signInFromWall(tester, 'user@example.com');
 
-      final account = find.byType(AccountPage);
+      final hub = find.byType(AccountHubPage);
       expect(
-        find.descendant(of: account, matching: find.text('user@example.com')),
+        find.descendant(of: hub, matching: find.text('user@example.com')),
         findsOneWidget,
       );
       expect(
-        find.descendant(of: account, matching: find.text('一般使用者')),
+        find.descendant(of: hub, matching: find.text('一般使用者')),
         findsOneWidget,
       );
 
       for (final title in ['社群規範', '隱私權政策', '使用者條款', '聯絡與申訴方式']) {
-        await tester.tap(
-          find.descendant(of: account, matching: find.text(title)),
-        );
-        await tester.pumpAndSettle();
+        await tapVisible(tester, hub, title);
         expect(find.byType(PolicyPage), findsOneWidget);
         expect(
           find.descendant(
@@ -130,15 +151,13 @@ void main() {
           findsOneWidget,
         );
         await tester.pageBack();
-        await tester.pumpAndSettle();
+        await settle(tester);
       }
     });
 
     // NOTE: the two flows below exercise ModerationQueueTab's approve/reject
-    // buttons, which hit a real app bug — see the final report. Kept last so
-    // a crash here can't collateral-damage the assertions above via the
-    // shared LiveTestWidgetsFlutterBinding (see this file's tail comment for
-    // details of the corruption this bug causes if it fires mid-suite).
+    // buttons. Kept last so a crash here can't collateral-damage the
+    // assertions above via the shared LiveTestWidgetsFlutterBinding.
     // 拒絕不影響已發布版本 runs before 審核核准 specifically: it fails on its
     // own (a clean, ordinary assertion mismatch) *before* ever touching
     // ModerationQueueTab, whereas 審核核准 fails via an *uncaught* exception
@@ -154,7 +173,7 @@ void main() {
         const rejectReason = '請補充更清楚的地點說明後再送審。';
 
         await launchApp(tester);
-        await signInFromAccountTab(tester, 'user@example.com');
+        await signInFromWall(tester, 'user@example.com');
 
         // Same read the UI itself uses (Backend.listMyStories) — grabs the
         // story id so we can open the real StoryDetailPage deterministically
@@ -168,13 +187,15 @@ void main() {
         final storyId = target.story.id;
 
         // --- author edits the published story ---
-        await tester.tap(navTab('我的投稿'));
-        await tester.pumpAndSettle();
+        await tapVisible(tester, find.byType(AccountHubPage), '我的投稿');
         final myStories = find.byType(MyStoriesPage);
         await tapCardButton(tester, myStories, originalTitle, '修改');
         await confirmDialog(tester, '繼續');
 
-        final compose = find.byType(ComposePage);
+        // 修改 on an already-published story opens the full 送審前 editor —
+        // the story already has a title, body and location, so 快速捕捉's
+        // "先寫一句就好" framing does not apply.
+        final compose = find.byType(SubmitReviewPage);
         expect(compose, findsOneWidget);
         await tester.enterText(
           find.descendant(of: compose, matching: find.byType(TextField)).first,
@@ -194,22 +215,9 @@ void main() {
         expect(find.text(originalBody), findsOneWidget);
         expect(find.text(newTitle), findsNothing);
         await tester.pageBack();
-        await tester.pumpAndSettle();
+        await settle(tester);
 
-        // 我的投稿 should now flag this story as "已發布（新版待審）" — the
-        // status text renders twice (group header + card). If this fails,
-        // it is a real app bug, not a test bug: MyStoriesPage._reload()
-        // uses `setState(() => _future = backend.listMyStories())`, an
-        // arrow closure that *returns* the Future it assigns. Flutter's
-        // setState asserts against exactly that shape ("setState() callback
-        // argument returned a Future") and throws — here the throw is
-        // swallowed by _modify()'s `on Object catch (e)` (FlutterError is an
-        // Object), which then shows the user a bogus generic error snackbar
-        // and leaves this list frozen on stale data. The identical
-        // `void _reload() => setState(() => _future = _fetch());` pattern
-        // also appears verbatim in moderation_queue_tab.dart,
-        // story_management_tab.dart, reports_tab.dart and
-        // users_audit_tab.dart — see the final report.
+        // 我的投稿 should now flag this story as "已發布（新版待審）".
         expect(
           await scrollToFind(
             tester,
@@ -220,10 +228,9 @@ void main() {
         );
 
         // --- admin rejects the new revision ---
-        await signOutFromAccountTab(tester);
-        await signInFromAccountTab(tester, 'admin@example.com');
-        await tester.tap(navTab('審核'));
-        await tester.pumpAndSettle();
+        await signOutFromAccountHub(tester);
+        await signInFromWall(tester, 'admin@example.com');
+        await tapVisible(tester, find.byType(AccountHubPage), '審核');
 
         final admin = find.byType(AdminPage);
         expect(
@@ -250,13 +257,12 @@ void main() {
         expect(find.text(originalTitle), findsOneWidget);
         expect(find.text(newTitle), findsNothing);
         await tester.pageBack();
-        await tester.pumpAndSettle();
+        await settle(tester);
 
         // --- author sees the rejection note on 我的投稿 ---
-        await signOutFromAccountTab(tester);
-        await signInFromAccountTab(tester, 'user@example.com');
-        await tester.tap(navTab('我的投稿'));
-        await tester.pumpAndSettle();
+        await signOutFromAccountHub(tester);
+        await signInFromWall(tester, 'user@example.com');
+        await tapVisible(tester, find.byType(AccountHubPage), '我的投稿');
         // The card's displayed title is the *latest* revision's — i.e. the
         // rejected edit's title, not the original.
         final rejectedCard = await cardWithText(tester, myStories, newTitle);
@@ -283,10 +289,9 @@ void main() {
     ) async {
       const pendingTitle = '信義計畫區還是稻田的時候';
       await launchApp(tester);
-      await signInFromAccountTab(tester, 'admin@example.com');
+      await signInFromWall(tester, 'admin@example.com');
 
-      await tester.tap(navTab('審核'));
-      await tester.pumpAndSettle();
+      await tapVisible(tester, find.byType(AccountHubPage), '審核');
 
       final admin = find.byType(AdminPage);
       expect(
@@ -303,12 +308,12 @@ void main() {
         findsNothing,
       );
 
-      await tester.tap(navTab('地圖'));
-      await tester.pumpAndSettle();
+      await returnToWall(tester);
+      await browseTab(tester, '地圖');
       // The map is kept alive by the IndexedStack and only queries on camera
-      // movement, so AppShell re-queries it when the tab is selected. No pan:
-      // panning would shift the viewport enough to drop another seeded pin out
-      // of view, which would make this count assertion meaningless.
+      // movement, so AppShell re-queries it when the 地圖 segment is selected.
+      // No pan: panning would shift the viewport enough to drop another seeded
+      // pin out of view, which would make this count assertion meaningless.
       await waitForMapCount(tester, 9);
     });
   });
@@ -341,12 +346,19 @@ Future<void> launchApp(WidgetTester tester) async {
   await settle(tester);
 }
 
-/// `pumpAndSettle` alone can time out on the map screen: `TileLayer` keeps
-/// issuing real network image requests for OSM raster tiles, and retries /
-/// in-flight fetches can keep scheduling frames indefinitely. Try the fast
-/// path first (instant on non-map screens, and on the map when tiles are
-/// already cached), and fall back to a bounded, fixed-count pump loop
-/// otherwise. We never disable the map to dodge this.
+/// The ONLY settle used below — never call `tester.pumpAndSettle()` raw.
+///
+/// Two live surfaces in this app never reach idle, and `pumpAndSettle` throws
+/// on timeout rather than returning:
+///   * the map — `TileLayer` keeps issuing real network image requests for OSM
+///     raster tiles, and retries / in-flight fetches keep scheduling frames;
+///   * the wall's loading state — `WallSkeleton` shimmers on a
+///     `repeat(reverse: true)` controller, so any settle that races the first
+///     `listWall` never converges. That is correct in production; it is this
+///     helper's job to cope.
+/// Try the fast path first (instant once both are quiet), and fall back to a
+/// bounded, fixed-count pump loop otherwise. We never disable either surface
+/// to dodge this.
 Future<void> settle(WidgetTester tester) async {
   try {
     await tester.pumpAndSettle(
@@ -389,11 +401,44 @@ Future<void> nudgeMap(WidgetTester tester) async {
   await tester.pump();
 }
 
-/// Finds the given nav-bar destination by its visible label, scoped to the
-/// `NavigationBar` itself so it can't collide with identical text elsewhere
-/// (e.g. an AppBar title of the very page that destination opens).
-Finder navTab(String label) =>
-    find.descendant(of: find.byType(NavigationBar), matching: find.text(label));
+/// Taps one of the `BrowsePill`'s three segments (記憶牆 / 地圖 / 投稿) by its
+/// visible label, scoped to the pill so it can't collide with identical text
+/// on the page underneath it.
+Future<void> browseTab(WidgetTester tester, String label) async {
+  final target = find.descendant(
+    of: find.byType(BrowsePill),
+    matching: find.text(label),
+  );
+  expect(target, findsOneWidget, reason: '找不到瀏覽列的「$label」');
+  await tester.tap(target);
+  await settle(tester);
+}
+
+/// Opens the account layer from the wall's top-right avatar.
+Future<void> openAccountHub(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('我的'));
+  await settle(tester);
+  expect(find.byType(AccountHubPage), findsOneWidget);
+}
+
+/// Pops back to the browse shell from anywhere in the account layer, then
+/// selects 記憶牆. A no-op when already there.
+///
+/// `BrowsePill` is only findable when nothing is pushed over `AppShell` (a
+/// `MaterialPageRoute` is opaque, so the route below it is offstage), which
+/// makes it an exact "am I out of the account layer yet?" probe; the wall's
+/// avatar then says whether 記憶牆 (rather than 地圖) is the selected page.
+Future<void> returnToWall(WidgetTester tester) async {
+  for (var i = 0; i < 6 && find.byType(BrowsePill).evaluate().isEmpty; i++) {
+    await tester.pageBack();
+    await settle(tester);
+  }
+  expect(find.byType(BrowsePill), findsOneWidget, reason: '未能回到瀏覽層');
+  if (find.byTooltip('我的').evaluate().isEmpty) {
+    await browseTab(tester, '記憶牆');
+  }
+  expect(find.byTooltip('我的'), findsOneWidget, reason: '未能回到記憶牆');
+}
 
 /// Scrolls `scope`'s scrollable until a widget matching `matcher` is built
 /// and fully in view, then returns its finder.
@@ -403,8 +448,8 @@ Finder navTab(String label) =>
 /// list or a builder callback — so content further down genuinely doesn't
 /// exist as a widget at all (not just "offscreen") until scrolled into
 /// view. And a widget that *is* built can still land under an overlapping
-/// overlay (e.g. a bottom `FloatingActionButton`) unless nudged fully into
-/// view with `ensureVisible`.
+/// overlay (e.g. the floating `BrowsePill`) unless nudged fully into view
+/// with `ensureVisible`.
 Future<Finder> scrollToFind(WidgetTester tester, Finder scope, Finder matcher) async {
   final target = find.descendant(of: scope, matching: matcher);
   if (target.evaluate().isEmpty) {
@@ -417,12 +462,12 @@ Future<Finder> scrollToFind(WidgetTester tester, Finder scope, Finder matcher) a
     // after every drag avoided the race.
     for (var i = 0; i < 30 && target.evaluate().isEmpty; i++) {
       await tester.drag(scrollable, const Offset(0, -300));
-      await tester.pumpAndSettle();
+      await settle(tester);
     }
   }
   expect(target, findsWidgets, reason: '捲動後仍找不到符合的內容');
   await tester.ensureVisible(target.first);
-  await tester.pumpAndSettle();
+  await settle(tester);
   return target;
 }
 
@@ -430,11 +475,12 @@ Future<Finder> scrollToFind(WidgetTester tester, Finder scope, Finder matcher) a
 Future<void> tapVisible(WidgetTester tester, Finder scope, String text) async {
   final target = await scrollToFind(tester, scope, find.text(text));
   await tester.tap(target.first);
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Finds the `Card` that contains `text` within `scope`, scrolling to it
-/// first if needed (see [scrollToFind]).
+/// first if needed (see [scrollToFind]). Every panel in the app is a real
+/// `Card` (`Panel` wraps one), so this keeps working after the reskin.
 Future<Finder> cardWithText(WidgetTester tester, Finder scope, String text) async {
   final textFinder = await scrollToFind(tester, scope, find.text(text));
   return find.ancestor(of: textFinder.first, matching: find.byType(Card)).first;
@@ -450,7 +496,7 @@ Future<void> tapCardButton(
   final card = await cardWithText(tester, scope, cardTitleText);
   final button = await scrollToFind(tester, card, find.text(buttonText));
   await tester.tap(button.first);
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Confirms a plain `AlertDialog` (no text field) by tapping its button.
@@ -460,7 +506,7 @@ Future<void> confirmDialog(WidgetTester tester, String buttonText) async {
   final dialog = find.byType(AlertDialog);
   expect(dialog, findsOneWidget);
   await tester.tap(find.descendant(of: dialog, matching: find.text(buttonText)));
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Fills and confirms a `promptForReason` dialog (used by every moderation
@@ -473,7 +519,7 @@ Future<void> fillReasonDialog(WidgetTester tester, String reason) async {
     reason,
   );
   await tester.tap(find.descendant(of: dialog, matching: find.text('確認')));
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Scrapes the 6-digit dev OTP the app displays after 「取得驗證碼」 — the
@@ -501,9 +547,12 @@ Future<void> signInWithOtp(WidgetTester tester, String email) async {
     email,
   );
   await tester.tap(find.descendant(of: page, matching: find.text('取得驗證碼')));
-  await tester.pumpAndSettle();
+  await settle(tester);
 
   final code = _scrapeOtp(page);
+  // The code input is six single-character boxes; pasting the whole code into
+  // any one of them distributes it across all six (SignInPage handles a
+  // multi-character `onChanged` value), which is what a real paste does too.
   await tester.enterText(
     find.descendant(of: page, matching: find.byType(TextField)).last,
     code,
@@ -516,36 +565,44 @@ Future<void> signInWithOtp(WidgetTester tester, String email) async {
       matching: find.widgetWithText(FilledButton, '登入'),
     ),
   );
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
-/// Signs in via the 帳號 tab's guest '登入' entry point, like a real user.
-Future<void> signInFromAccountTab(WidgetTester tester, String email) async {
-  await tester.tap(navTab('帳號'));
-  await tester.pumpAndSettle();
-  final account = find.byType(AccountPage);
-  await tester.tap(find.descendant(of: account, matching: find.text('登入')));
-  await tester.pumpAndSettle();
+/// Signs in from an already-open `AccountHubPage`'s guest state, like a real
+/// user. Leaves the hub on screen, now signed in.
+Future<void> signInOnAccountHub(WidgetTester tester, String email) async {
+  final hub = find.byType(AccountHubPage);
+  expect(hub, findsOneWidget);
+  await tester.tap(find.descendant(of: hub, matching: find.text('登入')));
+  await settle(tester);
   await signInWithOtp(tester, email);
-  // See the file-level "Known app quirk" note: becoming admin can silently
-  // switch the visible tab away from 帳號. Re-select it so callers land on
-  // a deterministic screen regardless.
-  await tester.tap(navTab('帳號'));
-  await tester.pumpAndSettle();
+  // AccountHubPage._signIn awaits AppState.refresh() *after* SignInPage pops,
+  // and the 審核 row / profile header only appear once that lands.
+  await settle(tester);
+  expect(hub, findsOneWidget, reason: '登入後未回到「我的」');
 }
 
-/// Signs out via the 帳號 tab, like a real user.
-Future<void> signOutFromAccountTab(WidgetTester tester) async {
-  await tester.tap(navTab('帳號'));
-  await tester.pumpAndSettle();
-  final account = find.byType(AccountPage);
-  final signOut = find.descendant(of: account, matching: find.text('登出'));
-  // 帳號 scrolls once signed in (profile, blocks, policies, danger zone), so
-  // 登出 can sit below the fold.
+/// Wall avatar → `AccountHubPage` → 登入. Ends on the signed-in hub, whatever
+/// the account layer was showing before.
+Future<void> signInFromWall(WidgetTester tester, String email) async {
+  await returnToWall(tester);
+  await openAccountHub(tester);
+  await signInOnAccountHub(tester, email);
+}
+
+/// Signs out via `AccountHubPage`, like a real user, and returns to the wall.
+Future<void> signOutFromAccountHub(WidgetTester tester) async {
+  await returnToWall(tester);
+  await openAccountHub(tester);
+  final hub = find.byType(AccountHubPage);
+  final signOut = find.descendant(of: hub, matching: find.text('登出'));
+  // The signed-in hub scrolls (profile, stats, rows, policies, danger zone),
+  // so 登出 can sit below the fold.
   await tester.ensureVisible(signOut);
-  await tester.pumpAndSettle();
+  await settle(tester);
   await tester.tap(signOut);
-  await tester.pumpAndSettle();
+  await settle(tester);
+  await returnToWall(tester);
 }
 
 /// The `Backend` instance actually driving the running app — obtained via
@@ -558,11 +615,12 @@ Backend currentBackend(WidgetTester tester) {
 }
 
 /// Pushes the real `StoryDetailPage` for `storyId` on top of whatever's on
-/// screen, the same widget and backend call the map's "查看故事" button uses.
+/// screen, the same widget and backend call the wall's tiles use. No
+/// `siblingIds` here, so the page degenerates to a single non-paging story.
 Future<void> openStoryDetail(WidgetTester tester, String storyId) async {
   final context = tester.element(find.byType(Scaffold).first);
   Navigator.of(context).push(
     MaterialPageRoute(builder: (_) => StoryDetailPage(storyId: storyId)),
   );
-  await tester.pumpAndSettle();
+  await settle(tester);
 }

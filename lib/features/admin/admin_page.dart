@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_state.dart';
+import '../../core/models.dart';
+import '../../theme.dart';
 import 'admin_common.dart';
 import 'moderation_queue_tab.dart';
 import 'reports_tab.dart';
@@ -15,8 +17,45 @@ import 'users_audit_tab.dart';
 /// The shell only mounts this page for admins, but the page defends itself
 /// too: the UI is never the security boundary, and every action below still
 /// goes through backend calls that re-check the admin role server-side.
-class AdminPage extends StatelessWidget {
+class AdminPage extends StatefulWidget {
   const AdminPage({super.key});
+
+  @override
+  State<AdminPage> createState() => _AdminPageState();
+}
+
+class _AdminPageState extends State<AdminPage> {
+  /// 未處理計數 for the 待審 and 檢舉 tab labels (spec §4 10–12). Null until
+  /// the first load, and never blocks the tabs from rendering.
+  int? _pendingCount;
+  int? _openReportCount;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => refreshCounts());
+  }
+
+  Future<void> refreshCounts() async {
+    if (!mounted) return;
+    final state = AppState.read(context);
+    if (!state.isAdmin) return;
+    try {
+      final pending =
+          await state.backend.listModerationQueue(status: ModerationStatus.pending);
+      final reports = await state.backend.listReports(status: ReportStatus.open);
+      if (!mounted) return;
+      setState(() {
+        _pendingCount = pending.length;
+        _openReportCount = reports.length;
+      });
+    } on Object {
+      // A count is decoration; the tabs below surface their own errors.
+    }
+  }
+
+  String _label(String text, int? count) =>
+      count == null || count == 0 ? text : '$text $count';
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +66,8 @@ class AdminPage extends StatelessWidget {
         body: const Center(
           child: Padding(
             padding: EdgeInsets.all(24),
-            child: Text('此頁面僅限管理員使用。', textAlign: TextAlign.center),
+            child: Text('此頁面僅限管理員使用。',
+                textAlign: TextAlign.center, style: WallText.body),
           ),
         ),
       );
@@ -38,22 +78,29 @@ class AdminPage extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('審核'),
-          bottom: const TabBar(
+          bottom: TabBar(
             isScrollable: true,
+            indicatorColor: wallScheme.primary,
+            indicatorWeight: 2,
+            dividerColor: WallColors.hairlineList,
+            labelColor: wallScheme.onSurface,
+            unselectedLabelColor: wallScheme.onSurfaceVariant,
+            labelStyle: WallText.label,
+            unselectedLabelStyle: WallText.label,
             tabs: [
-              Tab(text: '待審佇列'),
-              Tab(text: '故事管理'),
-              Tab(text: '檢舉'),
-              Tab(text: '使用者與稽核'),
+              Tab(text: _label('待審佇列', _pendingCount)),
+              const Tab(text: '故事管理'),
+              Tab(text: _label('檢舉', _openReportCount)),
+              const Tab(text: '使用者與稽核'),
             ],
           ),
         ),
-        body: const TabBarView(
+        body: TabBarView(
           children: [
-            ModerationQueueTab(),
-            StoryManagementTab(),
-            ReportsTab(),
-            UsersAuditTab(),
+            ModerationQueueTab(onDataChanged: refreshCounts),
+            const StoryManagementTab(),
+            ReportsTab(onDataChanged: refreshCounts),
+            const UsersAuditTab(),
           ],
         ),
       ),

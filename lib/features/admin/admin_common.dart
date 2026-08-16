@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../theme.dart';
+
 /// Shared layout/formatting helpers for the admin console tabs.
 ///
 /// This same widget tree is the 最小 Web 管理端 (the app builds for web from
@@ -20,6 +22,38 @@ class AdminWidthBound extends StatelessWidget {
           child: child,
         ),
       );
+}
+
+/// The 狀態篩選 `SegmentedButton` look shared by 待審佇列 and 檢舉: selected
+/// segment on primary, the rest a hairline outline, every segment ≥44 tall.
+final ButtonStyle kAdminSegmentStyle = ButtonStyle(
+  backgroundColor: WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.selected)
+        ? wallScheme.primary
+        : Colors.transparent,
+  ),
+  foregroundColor: WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.selected)
+        ? wallScheme.onPrimary
+        : WallColors.chipUnselected,
+  ),
+  side: const WidgetStatePropertyAll(
+    BorderSide(color: WallColors.hairlinePanel),
+  ),
+  minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+  textStyle: const WidgetStatePropertyAll(WallText.label),
+);
+
+/// Ledger form for [AuditRow]'s fixed 78px time column (spec §2). The full
+/// date is ~96px at 10px mono and wraps every row, which destroys the column
+/// alignment the ledger layout exists for. The year is dropped, not the time:
+/// an audit log is read by "when today", and the full stamp stays in
+/// [formatDateTime] for everywhere else.
+String formatAuditTime(DateTime dt) {
+  final local = dt.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}';
 }
 
 String formatDateTime(DateTime dt) {
