@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'core/app_state.dart';
 import 'core/local_backend.dart';
+import 'core/widgets.dart';
 import 'shell.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,6 +33,7 @@ class BackendUnavailableApp extends StatelessWidget {
     return MaterialApp(
       title: '地方記憶地圖',
       debugShowCheckedModeBanner: false,
+      theme: wallTheme(),
       home: Scaffold(
         body: Center(
           child: ConstrainedBox(
@@ -40,19 +43,21 @@ class BackendUnavailableApp extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.storage_outlined, size: 40),
-                  const SizedBox(height: 16),
-                  const Text(
-                    '無法開啟本機資料儲存',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                  Icon(
+                    Icons.storage_outlined,
+                    size: 40,
+                    color: wallScheme.primary,
                   ),
+                  const SizedBox(height: 16),
+                  const Text('無法開啟本機資料儲存', style: WallText.sectionTitle),
                   const SizedBox(height: 12),
                   const Text(
                     '資料儲存初始化失敗，請重新整理頁面或重新啟動應用程式後再試一次。',
                     textAlign: TextAlign.center,
+                    style: WallText.body,
                   ),
                   const SizedBox(height: 16),
-                  Text('$error', textAlign: TextAlign.center),
+                  Panel(child: Text('$error', style: WallText.secondary)),
                 ],
               ),
             ),
@@ -75,10 +80,7 @@ class PlaceEchoApp extends StatelessWidget {
       child: MaterialApp(
         title: '地方記憶地圖',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF7A5C3E)),
-          useMaterial3: true,
-        ),
+        theme: wallTheme(),
         home: const AppShell(),
       ),
     );

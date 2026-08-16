@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../theme.dart';
 import 'backend.dart';
 import 'models.dart';
+import 'widgets.dart';
 
 /// Shared presentation helpers. Every feature uses these so loading, empty,
 /// error and retry states look and behave the same (spec §06.2).
@@ -23,6 +25,7 @@ class AsyncView<T> extends StatelessWidget {
     required this.onRetry,
     this.emptyMessage = '目前沒有資料。',
     this.isEmpty,
+    this.loading,
   });
 
   final Future<T>? future;
@@ -31,13 +34,16 @@ class AsyncView<T> extends StatelessWidget {
   final String emptyMessage;
   final bool Function(T data)? isEmpty;
 
+  /// Optional stand-in for the spinner, so the wall can show skeleton tiles.
+  final Widget? loading;
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<T>(
       future: future,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return loading ?? const Center(child: CircularProgressIndicator());
         }
         if (snapshot.hasError) {
           return ErrorRetry(message: messageFor(snapshot.error!), onRetry: onRetry);
@@ -70,11 +76,14 @@ class ErrorRetry extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.error_outline,
-                size: 40, color: Theme.of(context).colorScheme.error),
+                size: 40, color: Theme.of(context).colorScheme.primary),
             const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
+            Text(message, textAlign: TextAlign.center, style: WallText.body),
             const SizedBox(height: 16),
-            FilledButton.tonal(onPressed: onRetry, child: const Text('重試')),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: FilledButton(onPressed: onRetry, child: const Text('重試')),
+            ),
           ],
         ),
       ),
@@ -96,13 +105,18 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.inbox_outlined,
-                size: 40, color: Theme.of(context).colorScheme.outline),
+            const MicroLabel('NOTHING HERE'),
             const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
+            Text(message, textAlign: TextAlign.center, style: WallText.body),
             if (onRetry != null) ...[
               const SizedBox(height: 16),
-              TextButton(onPressed: onRetry, child: const Text('重新載入')),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
+                child: FilledButton(
+                  onPressed: onRetry,
+                  child: const Text('重新載入'),
+                ),
+              ),
             ],
           ],
         ),
@@ -199,6 +213,7 @@ class StoredImage extends StatelessWidget {
     this.width,
     this.height,
     this.fit = BoxFit.cover,
+    this.cacheWidth,
   });
 
   final Backend backend;
@@ -207,10 +222,18 @@ class StoredImage extends StatelessWidget {
   final double? height;
   final BoxFit fit;
 
+  /// Decode-size hint for grid use — a wall of 30 tiles must not decode 30
+  /// full-size JPEGs.
+  final int? cacheWidth;
+
   @override
   Widget build(BuildContext context) {
     return Image(
-      image: backend.imageFor(storagePath),
+      image: ResizeImage.resizeIfNeeded(
+        cacheWidth,
+        null,
+        backend.imageFor(storagePath),
+      ),
       width: width,
       height: height,
       fit: fit,
