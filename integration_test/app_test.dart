@@ -151,7 +151,7 @@ void main() {
           findsOneWidget,
         );
         await tester.pageBack();
-        await tester.pumpAndSettle();
+        await settle(tester);
       }
     });
 
@@ -215,7 +215,7 @@ void main() {
         expect(find.text(originalBody), findsOneWidget);
         expect(find.text(newTitle), findsNothing);
         await tester.pageBack();
-        await tester.pumpAndSettle();
+        await settle(tester);
 
         // 我的投稿 should now flag this story as "已發布（新版待審）".
         expect(
@@ -257,7 +257,7 @@ void main() {
         expect(find.text(originalTitle), findsOneWidget);
         expect(find.text(newTitle), findsNothing);
         await tester.pageBack();
-        await tester.pumpAndSettle();
+        await settle(tester);
 
         // --- author sees the rejection note on 我的投稿 ---
         await signOutFromAccountHub(tester);
@@ -346,12 +346,19 @@ Future<void> launchApp(WidgetTester tester) async {
   await settle(tester);
 }
 
-/// `pumpAndSettle` alone can time out on the map screen: `TileLayer` keeps
-/// issuing real network image requests for OSM raster tiles, and retries /
-/// in-flight fetches can keep scheduling frames indefinitely. Try the fast
-/// path first (instant on non-map screens, and on the map when tiles are
-/// already cached), and fall back to a bounded, fixed-count pump loop
-/// otherwise. We never disable the map to dodge this.
+/// The ONLY settle used below — never call `tester.pumpAndSettle()` raw.
+///
+/// Two live surfaces in this app never reach idle, and `pumpAndSettle` throws
+/// on timeout rather than returning:
+///   * the map — `TileLayer` keeps issuing real network image requests for OSM
+///     raster tiles, and retries / in-flight fetches keep scheduling frames;
+///   * the wall's loading state — `WallSkeleton` shimmers on a
+///     `repeat(reverse: true)` controller, so any settle that races the first
+///     `listWall` never converges. That is correct in production; it is this
+///     helper's job to cope.
+/// Try the fast path first (instant once both are quiet), and fall back to a
+/// bounded, fixed-count pump loop otherwise. We never disable either surface
+/// to dodge this.
 Future<void> settle(WidgetTester tester) async {
   try {
     await tester.pumpAndSettle(
@@ -410,7 +417,7 @@ Future<void> browseTab(WidgetTester tester, String label) async {
 /// Opens the account layer from the wall's top-right avatar.
 Future<void> openAccountHub(WidgetTester tester) async {
   await tester.tap(find.byTooltip('我的'));
-  await tester.pumpAndSettle();
+  await settle(tester);
   expect(find.byType(AccountHubPage), findsOneWidget);
 }
 
@@ -424,7 +431,7 @@ Future<void> openAccountHub(WidgetTester tester) async {
 Future<void> returnToWall(WidgetTester tester) async {
   for (var i = 0; i < 6 && find.byType(BrowsePill).evaluate().isEmpty; i++) {
     await tester.pageBack();
-    await tester.pumpAndSettle();
+    await settle(tester);
   }
   expect(find.byType(BrowsePill), findsOneWidget, reason: '未能回到瀏覽層');
   if (find.byTooltip('我的').evaluate().isEmpty) {
@@ -455,12 +462,12 @@ Future<Finder> scrollToFind(WidgetTester tester, Finder scope, Finder matcher) a
     // after every drag avoided the race.
     for (var i = 0; i < 30 && target.evaluate().isEmpty; i++) {
       await tester.drag(scrollable, const Offset(0, -300));
-      await tester.pumpAndSettle();
+      await settle(tester);
     }
   }
   expect(target, findsWidgets, reason: '捲動後仍找不到符合的內容');
   await tester.ensureVisible(target.first);
-  await tester.pumpAndSettle();
+  await settle(tester);
   return target;
 }
 
@@ -468,7 +475,7 @@ Future<Finder> scrollToFind(WidgetTester tester, Finder scope, Finder matcher) a
 Future<void> tapVisible(WidgetTester tester, Finder scope, String text) async {
   final target = await scrollToFind(tester, scope, find.text(text));
   await tester.tap(target.first);
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Finds the `Card` that contains `text` within `scope`, scrolling to it
@@ -489,7 +496,7 @@ Future<void> tapCardButton(
   final card = await cardWithText(tester, scope, cardTitleText);
   final button = await scrollToFind(tester, card, find.text(buttonText));
   await tester.tap(button.first);
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Confirms a plain `AlertDialog` (no text field) by tapping its button.
@@ -499,7 +506,7 @@ Future<void> confirmDialog(WidgetTester tester, String buttonText) async {
   final dialog = find.byType(AlertDialog);
   expect(dialog, findsOneWidget);
   await tester.tap(find.descendant(of: dialog, matching: find.text(buttonText)));
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Fills and confirms a `promptForReason` dialog (used by every moderation
@@ -512,7 +519,7 @@ Future<void> fillReasonDialog(WidgetTester tester, String reason) async {
     reason,
   );
   await tester.tap(find.descendant(of: dialog, matching: find.text('確認')));
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Scrapes the 6-digit dev OTP the app displays after 「取得驗證碼」 — the
@@ -540,7 +547,7 @@ Future<void> signInWithOtp(WidgetTester tester, String email) async {
     email,
   );
   await tester.tap(find.descendant(of: page, matching: find.text('取得驗證碼')));
-  await tester.pumpAndSettle();
+  await settle(tester);
 
   final code = _scrapeOtp(page);
   // The code input is six single-character boxes; pasting the whole code into
@@ -558,7 +565,7 @@ Future<void> signInWithOtp(WidgetTester tester, String email) async {
       matching: find.widgetWithText(FilledButton, '登入'),
     ),
   );
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
 
 /// Signs in from an already-open `AccountHubPage`'s guest state, like a real
@@ -567,11 +574,11 @@ Future<void> signInOnAccountHub(WidgetTester tester, String email) async {
   final hub = find.byType(AccountHubPage);
   expect(hub, findsOneWidget);
   await tester.tap(find.descendant(of: hub, matching: find.text('登入')));
-  await tester.pumpAndSettle();
+  await settle(tester);
   await signInWithOtp(tester, email);
   // AccountHubPage._signIn awaits AppState.refresh() *after* SignInPage pops,
   // and the 審核 row / profile header only appear once that lands.
-  await tester.pumpAndSettle();
+  await settle(tester);
   expect(hub, findsOneWidget, reason: '登入後未回到「我的」');
 }
 
@@ -592,9 +599,9 @@ Future<void> signOutFromAccountHub(WidgetTester tester) async {
   // The signed-in hub scrolls (profile, stats, rows, policies, danger zone),
   // so 登出 can sit below the fold.
   await tester.ensureVisible(signOut);
-  await tester.pumpAndSettle();
+  await settle(tester);
   await tester.tap(signOut);
-  await tester.pumpAndSettle();
+  await settle(tester);
   await returnToWall(tester);
 }
 
@@ -615,5 +622,5 @@ Future<void> openStoryDetail(WidgetTester tester, String storyId) async {
   Navigator.of(context).push(
     MaterialPageRoute(builder: (_) => StoryDetailPage(storyId: storyId)),
   );
-  await tester.pumpAndSettle();
+  await settle(tester);
 }
