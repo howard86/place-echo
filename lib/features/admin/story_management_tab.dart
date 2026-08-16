@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/app_state.dart';
 import '../../core/models.dart';
 import '../../core/ui.dart';
+import '../../core/widgets.dart';
+import '../../theme.dart';
 import 'admin_common.dart';
 
 String _lifecycleLabel(LifecycleStatus s) => switch (s) {
@@ -160,35 +162,35 @@ class _StoryRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final story = item.story;
     final deleted = story.lifecycleStatus == LifecycleStatus.deleted;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+    final card = Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Text(
                     item.revision.title.isEmpty ? '(未命名)' : item.revision.title,
-                    style: Theme.of(context).textTheme.titleMedium,
+                    style: WallText.tileTitle,
                   ),
                 ),
-                Chip(label: Text(_lifecycleLabel(story.lifecycleStatus))),
+                const SizedBox(width: 8),
+                StatusBadge(_lifecycleLabel(story.lifecycleStatus)),
               ],
             ),
             const SizedBox(height: 4),
-            Text('作者：${item.authorName}', style: Theme.of(context).textTheme.bodySmall),
+            Text('作者：${item.authorName}', style: WallText.secondary),
             if (story.suspendedReason != null && story.suspendedReason!.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text('下架原因：${story.suspendedReason}',
-                  style: Theme.of(context).textTheme.bodySmall),
+              Text('下架原因：${story.suspendedReason}', style: WallText.secondary),
             ],
             if (deleted && story.deletedAt != null) ...[
               const SizedBox(height: 4),
               Text('刪除時間：${formatDateTime(story.deletedAt!)}',
-                  style: Theme.of(context).textTheme.bodySmall),
+                  style: WallText.secondary),
             ],
             if (!deleted) ...[
               const SizedBox(height: 12),
@@ -214,5 +216,9 @@ class _StoryRow extends StatelessWidget {
         ),
       ),
     );
+    // 已下架／已刪除的故事降階但不隱藏 (spec §4 10–12).
+    return story.lifecycleStatus == LifecycleStatus.active
+        ? card
+        : Opacity(opacity: 0.55, child: card);
   }
 }

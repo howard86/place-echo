@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../theme.dart';
+
 /// Shared layout/formatting helpers for the admin console tabs.
 ///
 /// This same widget tree is the 最小 Web 管理端 (the app builds for web from
@@ -21,6 +23,26 @@ class AdminWidthBound extends StatelessWidget {
         ),
       );
 }
+
+/// The 狀態篩選 `SegmentedButton` look shared by 待審佇列 and 檢舉: selected
+/// segment on primary, the rest a hairline outline, every segment ≥44 tall.
+final ButtonStyle kAdminSegmentStyle = ButtonStyle(
+  backgroundColor: WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.selected)
+        ? wallScheme.primary
+        : Colors.transparent,
+  ),
+  foregroundColor: WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.selected)
+        ? wallScheme.onPrimary
+        : WallColors.chipUnselected,
+  ),
+  side: const WidgetStatePropertyAll(
+    BorderSide(color: WallColors.hairlinePanel),
+  ),
+  minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+  textStyle: const WidgetStatePropertyAll(WallText.label),
+);
 
 String formatDateTime(DateTime dt) {
   final local = dt.toLocal();

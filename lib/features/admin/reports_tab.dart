@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/app_state.dart';
 import '../../core/models.dart';
 import '../../core/ui.dart';
+import '../../core/widgets.dart';
+import '../../theme.dart';
 import '../stories/story_detail_page.dart';
 import 'admin_common.dart';
 
@@ -14,7 +16,10 @@ String _reportStatusLabel(ReportStatus s) => switch (s) {
 
 /// 檢舉 — reports filed by users against published stories.
 class ReportsTab extends StatefulWidget {
-  const ReportsTab({super.key});
+  const ReportsTab({super.key, this.onDataChanged});
+
+  /// Lets [AdminPage] re-read the 未處理 count after a report is handled.
+  final VoidCallback? onDataChanged;
 
   @override
   State<ReportsTab> createState() => _ReportsTabState();
@@ -57,7 +62,10 @@ class _ReportsTabState extends State<ReportsTab> {
       () => backend.resolveReport(report.id, reason),
       successMessage: '已處理。',
     );
-    if (ok) _reload();
+    if (ok) {
+      _reload();
+      widget.onDataChanged?.call();
+    }
   }
 
   Future<void> _dismiss(BuildContext context, ContentReport report) async {
@@ -70,7 +78,10 @@ class _ReportsTabState extends State<ReportsTab> {
       () => backend.dismissReport(report.id, reason),
       successMessage: '已駁回。',
     );
-    if (ok) _reload();
+    if (ok) {
+      _reload();
+      widget.onDataChanged?.call();
+    }
   }
 
   void _viewStory(BuildContext context, ContentReport report) {
@@ -89,6 +100,8 @@ class _ReportsTabState extends State<ReportsTab> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: SegmentedButton<ReportStatus>(
+                style: kAdminSegmentStyle,
+                showSelectedIcon: false,
                 segments: const [
                   ButtonSegment(value: ReportStatus.open, label: Text('待處理')),
                   ButtonSegment(value: ReportStatus.resolved, label: Text('已處理')),
@@ -140,44 +153,56 @@ class _ReportCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+    final handled = report.status != ReportStatus.open;
+    final card = Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Chip(label: Text(reportReasonLabel(report.reason))),
+                StatusBadge(reportReasonLabel(report.reason)),
                 const Spacer(),
-                Text(formatDateTime(report.createdAt),
-                    style: Theme.of(context).textTheme.bodySmall),
+                MicroLabel(formatDateTime(report.createdAt)),
               ],
             ),
             const SizedBox(height: 8),
-            Text(report.detail.isEmpty ? '(檢舉人未附加說明)' : report.detail),
-            if (report.status != ReportStatus.open) ...[
+            Text(
+              report.detail.isEmpty ? '(檢舉人未附加說明)' : report.detail,
+              style: WallText.body,
+            ),
+            if (handled) ...[
               const SizedBox(height: 8),
               Text(
                 '${_reportStatusLabel(report.status)}'
                 '${report.handledAt != null ? '：${formatDateTime(report.handledAt!)}' : ''}',
-                style: Theme.of(context).textTheme.bodySmall,
+                style: WallText.secondary,
               ),
               if (report.resolutionNote != null && report.resolutionNote!.isNotEmpty)
-                Text('備註：${report.resolutionNote}',
-                    style: Theme.of(context).textTheme.bodySmall),
+                Text('備註：${report.resolutionNote}', style: WallText.secondary),
             ],
             const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 TextButton(onPressed: onViewStory, child: const Text('查看故事')),
-                if (report.status == ReportStatus.open) ...[
+                if (!handled) ...[
                   const SizedBox(width: 8),
-                  OutlinedButton(onPressed: onDismiss, child: const Text('駁回')),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                      side: BorderSide(color: Theme.of(context).colorScheme.error),
+                    ),
+                    onPressed: onDismiss,
+                    child: const Text('駁回'),
+                  ),
                   const SizedBox(width: 8),
-                  FilledButton(onPressed: onResolve, child: const Text('處理')),
+                  FilledButton(
+                    style: FilledButton.styleFrom(minimumSize: const Size(96, 44)),
+                    onPressed: onResolve,
+                    child: const Text('處理'),
+                  ),
                 ],
               ],
             ),
@@ -185,5 +210,7 @@ class _ReportCard extends StatelessWidget {
         ),
       ),
     );
+    // 已處理項目降階但不隱藏 (spec §4 10–12).
+    return handled ? Opacity(opacity: 0.55, child: card) : card;
   }
 }

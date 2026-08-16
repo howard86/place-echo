@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/app_state.dart';
 import '../../core/models.dart';
 import '../../core/ui.dart';
+import '../../core/widgets.dart';
+import '../../theme.dart';
 import 'admin_common.dart';
 
 const Map<String, String> _actionLabels = {
@@ -96,12 +98,14 @@ class _UsersAuditTabState extends State<UsersAuditTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('使用者', style: Theme.of(context).textTheme.titleMedium),
+                  const MicroLabel('USERS'),
+                  const SizedBox(height: 2),
+                  const Text('使用者', style: WallText.sectionTitle),
                   const SizedBox(height: 8),
                   if (data.authors.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
-                      child: Text('目前沒有使用者。'),
+                      child: Text('目前沒有使用者。', style: WallText.body),
                     )
                   else
                     for (final user in data.authors)
@@ -111,16 +115,18 @@ class _UsersAuditTabState extends State<UsersAuditTab> {
                         onRestore: () => _restore(context, user),
                       ),
                   const SizedBox(height: 24),
-                  Text('稽核紀錄', style: Theme.of(context).textTheme.titleMedium),
+                  const MicroLabel('AUDIT LOG'),
+                  const SizedBox(height: 2),
+                  const Text('稽核紀錄', style: WallText.sectionTitle),
                   const SizedBox(height: 8),
                   if (data.actions.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
-                      child: Text('目前沒有稽核紀錄。'),
+                      child: Text('目前沒有稽核紀錄。', style: WallText.body),
                     )
                   else
                     for (final action in data.actions)
-                      _AuditRow(action: action, actorName: nameOf[action.actorId]),
+                      _auditRow(context, action, nameOf[action.actorId]),
                 ],
               ),
             ),
@@ -140,10 +146,10 @@ class _UserRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    final card = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Panel(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
             Expanded(
@@ -152,69 +158,68 @@ class _UserRow extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Text(user.displayName, style: Theme.of(context).textTheme.bodyLarge),
+                      Flexible(
+                        child: Text(user.displayName, style: WallText.tileTitle),
+                      ),
                       if (user.isAdmin) ...[
                         const SizedBox(width: 6),
-                        const Chip(
-                          label: Text('管理員', style: TextStyle(fontSize: 11)),
-                          visualDensity: VisualDensity.compact,
-                        ),
+                        const StatusBadge('管理員'),
                       ],
                       if (user.suspended) ...[
                         const SizedBox(width: 6),
-                        Chip(
-                          label: const Text('已停權', style: TextStyle(fontSize: 11)),
-                          visualDensity: VisualDensity.compact,
-                          backgroundColor: Theme.of(context).colorScheme.errorContainer,
-                        ),
+                        const StatusBadge('已停權'),
                       ],
                     ],
                   ),
-                  Text(user.email, style: Theme.of(context).textTheme.bodySmall),
+                  Text(user.email, style: WallText.secondary),
                   if (user.suspended &&
                       user.suspendedReason != null &&
                       user.suspendedReason!.isNotEmpty)
-                    Text('原因：${user.suspendedReason}',
-                        style: Theme.of(context).textTheme.bodySmall),
+                    Text('原因：${user.suspendedReason}', style: WallText.secondary),
                 ],
               ),
             ),
+            const SizedBox(width: 8),
             if (user.suspended)
               OutlinedButton(onPressed: onRestore, child: const Text('恢復'))
             else
-              OutlinedButton(onPressed: onSuspend, child: const Text('停權')),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                  side: BorderSide(color: Theme.of(context).colorScheme.error),
+                ),
+                onPressed: onSuspend,
+                child: const Text('停權'),
+              ),
           ],
         ),
       ),
     );
+    // 已停權的使用者降階但不隱藏 (spec §4 10–12).
+    return user.suspended ? Opacity(opacity: 0.55, child: card) : card;
   }
 }
 
-class _AuditRow extends StatelessWidget {
-  const _AuditRow({required this.action, required this.actorName});
-
-  final ModerationAction action;
-  final String? actorName;
-
-  @override
-  Widget build(BuildContext context) {
-    final actionLabel = _actionLabels[action.action] ?? action.action;
-    final targetLabel = _targetTypeLabels[action.targetType] ?? action.targetType;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${actorName ?? shortId(action.actorId)}　$actionLabel'
-            '　$targetLabel #${shortId(action.targetId)}',
-          ),
-          if (action.reason.isNotEmpty)
-            Text('理由：${action.reason}', style: Theme.of(context).textTheme.bodySmall),
-          Text(formatDateTime(action.createdAt), style: Theme.of(context).textTheme.bodySmall),
-          const Divider(height: 16),
-        ],
-      ),
-    );
-  }
+/// 稽核紀錄 ledger row: 時間欄 78px、動作依語意著色、理由降一階
+/// (spec §2 AuditRow). Labels come from the tables at the top of this file —
+/// no string is rewritten here.
+Widget _auditRow(BuildContext context, ModerationAction action, String? actorName) {
+  final scheme = Theme.of(context).colorScheme;
+  final actionLabel = _actionLabels[action.action] ?? action.action;
+  final targetLabel = _targetTypeLabels[action.targetType] ?? action.targetType;
+  final color = switch (action.action) {
+    'approve' => scheme.primary,
+    'reject' ||
+    'suspend_user' ||
+    'suspend_story' ||
+    'soft_delete_story' => scheme.error,
+    _ => scheme.onSurface,
+  };
+  return AuditRow(
+    time: formatDateTime(action.createdAt),
+    action: '${actorName ?? shortId(action.actorId)}　$actionLabel'
+        '　$targetLabel #${shortId(action.targetId)}',
+    actionColor: color,
+    reason: action.reason.isEmpty ? null : '理由：${action.reason}',
+  );
 }
