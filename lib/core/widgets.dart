@@ -25,16 +25,18 @@ class Panel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: nested
-            ? WallColors.surfaceContainerHigh
-            : WallColors.surfaceContainer,
+    // A real Card, not a decorated Container: spec §2 names Card as the
+    // implementation, and the integration suite finds panels by
+    // `find.ancestor(matching: find.byType(Card))`.
+    return Card(
+      color: nested
+          ? WallColors.surfaceContainerHigh
+          : WallColors.surfaceContainer,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(nested ? 4 : 6),
-        border: Border.all(color: WallColors.hairlinePanel),
+        side: const BorderSide(color: WallColors.hairlinePanel),
       ),
-      child: child,
+      child: Padding(padding: padding, child: child),
     );
   }
 }
