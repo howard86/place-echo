@@ -114,9 +114,11 @@ class _SignInPageState extends State<SignInPage> {
     final digits = value.replaceAll(RegExp(r'\D'), '');
     if (digits.length > 1) {
       final start = i + digits.length > _codeLength ? 0 : i;
-      for (var k = 0; k < _codeLength; k++) {
-        final at = k - start;
-        _boxes[k].text = at >= 0 && at < digits.length ? digits[at] : '';
+      // Only the boxes the paste actually covers are written. Clearing the
+      // rest would wipe digits the user had already typed when they paste a
+      // partial code into the middle.
+      for (var k = start; k < _codeLength && k - start < digits.length; k++) {
+        _boxes[k].text = digits[k - start];
       }
       _boxFocus[(start + digits.length).clamp(0, _codeLength - 1)].requestFocus();
     } else {

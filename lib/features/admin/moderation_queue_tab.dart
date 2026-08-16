@@ -244,7 +244,7 @@ class _QueueCard extends StatelessWidget {
                       storagePath: item.imagePaths[i],
                       width: 80,
                       height: 80,
-                      cacheWidth: 240,
+                      cacheWidth: 80,
                     ),
                   ),
                 ),

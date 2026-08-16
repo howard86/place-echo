@@ -387,7 +387,7 @@ class _StoryRow extends StatelessWidget {
                         storagePath: thumbnailPath,
                         width: 56,
                         height: 56,
-                        cacheWidth: 112,
+                        cacheWidth: 56,
                       ),
               ),
             ),

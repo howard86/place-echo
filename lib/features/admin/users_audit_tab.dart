@@ -216,7 +216,7 @@ Widget _auditRow(BuildContext context, ModerationAction action, String? actorNam
     _ => scheme.onSurface,
   };
   return AuditRow(
-    time: formatDateTime(action.createdAt),
+    time: formatAuditTime(action.createdAt),
     action: '${actorName ?? shortId(action.actorId)}　$actionLabel'
         '　$targetLabel #${shortId(action.targetId)}',
     actionColor: color,

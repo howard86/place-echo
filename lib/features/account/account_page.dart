@@ -69,6 +69,7 @@ class _AccountHubPageState extends State<AccountHubPage> {
 
   /// Backs the 已發布／待審 counters. One `listMyStories()` for both.
   Future<List<MyStoryEntry>>? _statsFuture;
+  Future<int>? _bookmarkCountFuture;
 
   @override
   void dispose() {
@@ -94,6 +95,7 @@ class _AccountHubPageState extends State<AccountHubPage> {
     final backend = AppState.read(context).backend;
     setState(() {
       _statsFuture = backend.listMyStories();
+      _bookmarkCountFuture = backend.listBookmarks().then((b) => b.length);
     });
   }
 
@@ -287,6 +289,8 @@ class _AccountHubPageState extends State<AccountHubPage> {
 
     _syncDisplayName(profile);
     _statsFuture ??= state.backend.listMyStories();
+    _bookmarkCountFuture ??=
+        state.backend.listBookmarks().then((b) => b.length);
 
     return Scaffold(
       appBar: AppBar(title: const MicroLabel('MY ACCOUNT')),
@@ -300,7 +304,11 @@ class _AccountHubPageState extends State<AccountHubPage> {
           const SizedBox(height: 20),
           _StatsPanel(
             future: _statsFuture,
-            bookmarkCount: state.bookmarkedStoryIds.length,
+            // Not bookmarkedStoryIds.length: that cache is unfiltered on
+            // purpose (the 收藏 toggle must stay correct on a story that has
+            // since been taken down), but the 收藏 page lists only visible
+            // ones. Counting the cache made the hub disagree with the page.
+            bookmarkCountFuture: _bookmarkCountFuture,
           ),
           const SizedBox(height: 20),
           Panel(
@@ -412,10 +420,10 @@ class _ProfileHeader extends StatelessWidget {
 /// 已發布 / 待審 / 收藏. The first two are aggregated from `listMyStories()`
 /// with the same label mapping 我的投稿 uses for its chips.
 class _StatsPanel extends StatelessWidget {
-  const _StatsPanel({required this.future, required this.bookmarkCount});
+  const _StatsPanel({required this.future, required this.bookmarkCountFuture});
 
   final Future<List<MyStoryEntry>>? future;
-  final int bookmarkCount;
+  final Future<int>? bookmarkCountFuture;
 
   @override
   Widget build(BuildContext context) {
@@ -432,9 +440,15 @@ class _StatsPanel extends StatelessWidget {
         return Panel(
           child: Row(
             children: [
-              _Stat(label: '已發布', value: published),
-              _Stat(label: '待審', value: pending),
-              _Stat(label: '收藏', value: bookmarkCount),
+              Expanded(child: _Stat(label: '已發布', value: published)),
+              Expanded(child: _Stat(label: '待審', value: pending)),
+              Expanded(
+                child: FutureBuilder<int>(
+                  future: bookmarkCountFuture,
+                  builder: (context, snap) =>
+                      _Stat(label: '收藏', value: snap.data),
+                ),
+              ),
             ],
           ),
         );
@@ -451,16 +465,16 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value == null ? '—' : '$value',
-            style: WallText.sectionTitle.copyWith(color: wallScheme.primary),
-          ),
-          Text(label, style: WallText.secondary),
-        ],
-      ),
+    // No Expanded here: the caller supplies it, so this can sit inside a
+    // FutureBuilder without detaching Expanded from its Row.
+    return Column(
+      children: [
+        Text(
+          value == null ? '—' : '$value',
+          style: WallText.sectionTitle.copyWith(color: wallScheme.primary),
+        ),
+        Text(label, style: WallText.secondary),
+      ],
     );
   }
 }

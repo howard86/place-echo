@@ -69,16 +69,16 @@ class WallPageState extends State<WallPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Block body, deliberately: `setState(() => _future = …)` would *return*
-      // the assigned Future and trip Flutter's "callback returned a Future"
-      // assert.
-      if (mounted) {
-        setState(() {
-          _future = _loadFirstPage();
-        });
-      }
-    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Not initState (AppState.read needs the element wired up) and not a
+    // post-frame callback: that leaves _future null for one whole build, and
+    // FutureBuilder reports a null future as ConnectionState.none rather than
+    // waiting — so frame 1 of a cold launch painted the error state.
+    _future ??= _loadFirstPage();
   }
 
   @override
@@ -266,10 +266,18 @@ class WallPageState extends State<WallPage> {
   List<int?> _fitRail(double available) {
     final capacity = (available / EraScrubber.entryExtent).floor();
     if (capacity >= _railDecades.length || capacity < 2) return _railDecades;
-    final kept = _railDecades.sublist(_railDecades.length - (capacity - 1));
+    // Reserve a slot for 全部, and another for the current selection when it
+    // would otherwise be dropped — without that second reservation the result
+    // is capacity + 1 long and overflows the fixed-height rail.
+    final selectionNeedsSlot = _decade != null &&
+        !_railDecades
+            .sublist(_railDecades.length - (capacity - 1))
+            .contains(_decade);
+    final room = capacity - (selectionNeedsSlot ? 2 : 1);
+    final kept = _railDecades.sublist(_railDecades.length - room);
     return [
       null,
-      if (_decade != null && !kept.contains(_decade)) _decade,
+      if (selectionNeedsSlot) _decade,
       ...kept.where((d) => d != null),
     ];
   }
@@ -285,6 +293,8 @@ class WallPageState extends State<WallPage> {
       child: Row(
         children: [
           Expanded(child: MicroLabel(title.toString())),
+          // The tooltip is also how integration_test/app_test.dart reaches the
+          // account layer — keep the message in step with that finder.
           Tooltip(
             message: '我的',
             child: InkWell(
@@ -380,7 +390,7 @@ class WallPageState extends State<WallPage> {
             const MicroLabel('MEMORY WALL'),
             const SizedBox(height: 12),
             Text(
-              '這個年代還沒有記憶',
+              _decade == null ? '還沒有任何記憶' : '這個年代還沒有記憶',
               textAlign: TextAlign.center,
               style: WallText.sectionTitle,
             ),
@@ -463,6 +473,10 @@ class WallPageState extends State<WallPage> {
           extents[column] += height + _gap;
         }
 
+        // ponytail: one ListView child means sliver laziness never applies —
+        // every loaded tile is built at once. Bounded by the 500-row hard cap
+        // (Limits.maxMapFeatures). Split into two SliverLists keyed by column
+        // if wall sessions routinely page that deep.
         return ListView(
           controller: _scrollController,
           padding: padding,

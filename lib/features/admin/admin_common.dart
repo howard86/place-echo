@@ -44,6 +44,18 @@ final ButtonStyle kAdminSegmentStyle = ButtonStyle(
   textStyle: const WidgetStatePropertyAll(WallText.label),
 );
 
+/// Ledger form for [AuditRow]'s fixed 78px time column (spec §2). The full
+/// date is ~96px at 10px mono and wraps every row, which destroys the column
+/// alignment the ledger layout exists for. The year is dropped, not the time:
+/// an audit log is read by "when today", and the full stamp stays in
+/// [formatDateTime] for everywhere else.
+String formatAuditTime(DateTime dt) {
+  final local = dt.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}';
+}
+
 String formatDateTime(DateTime dt) {
   final local = dt.toLocal();
   String two(int n) => n.toString().padLeft(2, '0');

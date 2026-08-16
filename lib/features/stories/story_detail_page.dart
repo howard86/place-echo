@@ -16,6 +16,11 @@ const double _heroFadeHeight = 260;
 
 /// Top spacing when a story has no photo at all: no empty hero, the title
 /// simply starts here (spec §5.1).
+/// Spec §5.1: with no hero photo the title starts 96px down. That 96 is
+/// measured from the top of the *content*, but the body is drawn behind a
+/// transparent AppBar (extendBodyBehindAppBar), which on a notched phone
+/// occupies more than 96 on its own — so the status-bar inset and the bar
+/// itself have to be added, or the era line lands underneath them.
 const double _noHeroTopPadding = 96;
 
 const double _gutter = 20;
@@ -343,7 +348,11 @@ class _StoryView extends StatelessWidget {
                 child: _headerText(story),
               )
             else ...[
-              const SizedBox(height: _noHeroTopPadding),
+              SizedBox(
+                height: _noHeroTopPadding +
+                    MediaQuery.paddingOf(context).top +
+                    kToolbarHeight,
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: _gutter),
                 child: _headerText(story),
@@ -372,7 +381,7 @@ class _StoryView extends StatelessWidget {
                         storagePath: images[index + 1],
                         width: 74,
                         height: 74,
-                        cacheWidth: 222,
+                        cacheWidth: 74,
                       ),
                     ),
                   ),
@@ -460,7 +469,7 @@ class _Hero extends StatelessWidget {
               storagePath: storagePath,
               width: width,
               height: _heroHeight,
-              cacheWidth: (width * 2).round(),
+              cacheWidth: width.round(),
             ),
           ),
           Positioned(

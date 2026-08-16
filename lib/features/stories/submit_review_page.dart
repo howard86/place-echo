@@ -172,6 +172,7 @@ class _SubmitReviewEditorState extends State<_SubmitReviewEditor> {
         ],
       ),
     );
+    controller.dispose();
     if (text == null || !mounted) return;
     await _setEra(text, parseEraStartYear(text));
   }
@@ -373,7 +374,7 @@ class _SubmitReviewEditorState extends State<_SubmitReviewEditor> {
                         storagePath: image.storagePath,
                         width: 96,
                         height: 96,
-                        cacheWidth: 288,
+                        cacheWidth: 96,
                       ),
                     ),
                   ),

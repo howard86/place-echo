@@ -115,7 +115,7 @@ class _BookmarkRow extends StatelessWidget {
                         storagePath: story.imagePaths.first,
                         width: 64,
                         height: 64,
-                        cacheWidth: 128,
+                        cacheWidth: 64,
                       )
                     : Container(
                         width: 64,
