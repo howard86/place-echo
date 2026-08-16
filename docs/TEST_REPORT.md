@@ -309,7 +309,8 @@ isolation. The Android run passed all 6 integration flows with the same
 zero S1/S2 result as iOS, so this does not change the verdict — it broadens
 what the verdict covers. It does not extend to a physical Android or iOS
 device (both untested), a real Supabase deployment (never integrated), or
-the Web Admin (non-functional, a missing deliverable rather than a
-flow-level defect) — see §6 for the complete list of what remains unverified
+the Web Admin (it runs and its moderation queue works, but over its own
+in-memory dataset and verified only by manual browser checks, not by any
+suite) — see §6 for the complete list of what remains unverified
 before a real store release, including the unexplained Android emulator tile
 caveat.

@@ -30,15 +30,22 @@ flutter run -d "iPhone 15"               # or whatever `flutter devices` lists
 
 `flutter devices` shows every available target — an attached iOS Simulator,
 an Android emulator/device if you have one configured, or `macos`/`chrome`
-for a quick desktop/web smoke check of the same widget tree (the Web Admin
-described in the spec is out of scope for this deliverable; nothing here
-builds a distinct admin-only Web target yet).
+for the same widget tree on desktop/web.
 
-First launch seeds demo content into
+`flutter run -d chrome` (or `flutter build web` + serving `build/web`) is
+also how you see the Web Admin: it is the same 審核 tab, in a browser, not a
+separate bundle or route — there is still no distinct admin-only Web target
+or access gate. On web, `LocalBackend` keeps its store in memory
+(`_WebStore`), so that console works over its own dataset, seeded fresh on
+every page load and shared with nothing. See `docs/KNOWN_LIMITATIONS.md`
+"Web Admin".
+
+First launch on iOS/Android seeds demo content into
 `~/Library/.../Documents/place_echo.json` (path varies by platform/simulator;
 see `getApplicationDocumentsDirectory()` in `lib/core/local_backend.dart`) —
 eight published stories, one pending-review story, and the two demo accounts
-below. Delete that file (or reinstall the app) to reseed from scratch.
+below. Delete that file (or reinstall the app) to reseed from scratch; on
+web, reloading the page does the same thing.
 
 ## Demo accounts
 
@@ -69,7 +76,7 @@ launch, including re-seeding the demo content and both accounts.
 Two suites, both run against the real `LocalBackend` — no mocks.
 
 ```sh
-# Unit + acceptance suite (48 tests, ~15s), keyed to 04_delivery_and_acceptance.md §4
+# Unit + acceptance suite (56 tests, ~12s), keyed to 04_delivery_and_acceptance.md §4
 flutter test
 
 # On-device acceptance flows (6 flows), against a booted iOS simulator

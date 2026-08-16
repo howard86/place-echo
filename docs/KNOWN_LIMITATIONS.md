@@ -166,11 +166,14 @@ deployed.
   release — see `docs/RELEASE.md` and `docs/HANDOVER_CHECKLIST.md`.
 - **No CI pipeline.** `03_technical_architecture.md` §9 calls for CI running
   lint/test/migration validation; none exists in this repo.
-- **No test report.** `04_delivery_and_acceptance.md` §6 lists a test report
-  among the deliverables; none of the acceptance criteria in §4 of that same
-  document have been exercised against a running system (Postgres or
-  Flutter) — see `supabase/README.md` "What wasn't verified" for the backend
-  half specifically.
+- **The test report exists, but its coverage stops at simulators.**
+  `docs/TEST_REPORT.md` traces every §4 acceptance criterion to a test that
+  was actually run (56 `flutter test` cases, 6 on-device flows on an iOS
+  Simulator and an Android emulator). What it does not cover: physical iOS
+  or Android hardware, a real Supabase project, the web build (verified by
+  manual browser checks only, no suite), and load/performance at the
+  5,000-story ceiling — see that document's §6 and `supabase/README.md`
+  "What wasn't verified".
 
 ## Observability
 
