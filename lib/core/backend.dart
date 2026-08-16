@@ -10,6 +10,13 @@ class Limits {
   static const int maxImageLongEdge = 2048;
   static const int maxImageBytes = 3 * 1024 * 1024;
   static const int maxMapFeatures = 500;
+
+  /// One page of 記憶牆 tiles (spec §6.2). The hard cap stays
+  /// [maxMapFeatures] — `listWall` clamps to it.
+  static const int wallPageSize = 30;
+
+  /// Long edge of the derived wall thumbnail (spec §6.4 a).
+  static const int thumbLongEdge = 480;
   static const int minZoom = 3;
   static const int maxZoom = 20;
 
@@ -96,12 +103,18 @@ class ProcessedImage {
     required this.width,
     required this.height,
     this.mimeType = 'image/jpeg',
+    this.thumbBytes,
   });
 
   final Uint8List bytes;
   final int width;
   final int height;
   final String mimeType;
+
+  /// [Limits.thumbLongEdge] JPEG derived from the same pixels (spec §6.4 a).
+  /// Null means "no derivative" — the backend then records no `thumbPath` and
+  /// readers fall back to the full-size path.
+  final Uint8List? thumbBytes;
 }
 
 /// The whole server surface. Mirrors the Supabase RPC set so the Postgres
@@ -122,6 +135,31 @@ abstract class Backend {
   Future<List<MapFeature>> queryMapFeatures(MapBounds bounds, int zoom);
   Future<PublicStory> getPublicStory(String storyId);
 
+  /// 記憶牆 (spec §6.2). Same visibility rules as [queryMapFeatures] — active
+  /// story, published revision, author not deleted, not blocked by the caller
+  /// — ordered `submittedAt desc, storyId desc`. `decade: 1970` keeps rows
+  /// whose `eraStartYear` is in [1970, 1980); rows with no `eraStartYear`
+  /// appear only when [decade] is null. [limit] clamps to
+  /// [Limits.maxMapFeatures]. [cursor] is the previous page's last
+  /// [WallItem.cursor].
+  Future<List<WallItem>> listWall({
+    int? decade,
+    int limit = Limits.wallPageSize,
+    String? cursor,
+  });
+
+  /// One random publicly visible story, for 隨機翻閱. Returns null — never
+  /// throws — when nothing matches.
+  Future<PublicStory?> randomStory({int? decade});
+
+  // --- bookmarks (private to the caller; never counted or audited) --------
+  Future<void> toggleBookmark(String storyId);
+  Future<Set<String>> listBookmarkIds();
+
+  /// Bookmarked stories that are still publicly visible. A suspended or
+  /// deleted story stays bookmarked but is omitted here (spec §6.1).
+  Future<List<PublicStory>> listBookmarks();
+
   // --- authoring ----------------------------------------------------------
   Future<List<MyStoryEntry>> listMyStories();
   Future<StoryRevision> getRevision(String revisionId);
@@ -138,6 +176,7 @@ abstract class Backend {
     String? title,
     String? body,
     String? eraText,
+    int? eraStartYear,
     String? locationName,
     double? lat,
     double? lng,

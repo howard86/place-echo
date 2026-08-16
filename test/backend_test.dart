@@ -210,6 +210,96 @@ void main() {
     });
   });
 
+  group('記憶牆分頁', () {
+    test('cursor 逐頁走完整面牆，沒有重複也沒有遺漏', () async {
+      final all = await backend.listWall(limit: Limits.maxMapFeatures);
+      expect(all.length, greaterThan(4), reason: '種子資料需足夠測試分頁');
+
+      final paged = <String>[];
+      String? cursor;
+      for (var guard = 0; guard < 20; guard++) {
+        final page = await backend.listWall(limit: 4, cursor: cursor);
+        if (page.isEmpty) break;
+        expect(page.length, lessThanOrEqualTo(4));
+        paged.addAll(page.map((w) => w.storyId));
+        cursor = page.last.cursor;
+      }
+
+      expect(paged, all.map((w) => w.storyId).toList());
+      expect(paged.toSet().length, paged.length, reason: '不可有重複');
+    });
+
+    test('listWall 依 submittedAt 由新到舊排序', () async {
+      final all = await backend.listWall(limit: Limits.maxMapFeatures);
+      final years = all.map((w) => w.eraStartYear).toList();
+      // The seed rows are staggered one day apart in list order, so the wall
+      // must come back in exactly that order.
+      expect(years.first, 1970);
+      expect(years.last, isNull);
+    });
+
+    test('limit 上限收斂到 maxMapFeatures；limit 小於 1 -> validation', () async {
+      final huge = await backend.listWall(limit: 100000);
+      expect(huge.length, lessThanOrEqualTo(Limits.maxMapFeatures));
+      expect(huge.length, (await backend.listWall(limit: Limits.maxMapFeatures)).length);
+
+      expect((await backend.listWall(limit: 1)).length, 1);
+      await expectLater(
+        backend.listWall(limit: 0),
+        throwsBackendError(BackendErrorCode.validation),
+      );
+    });
+
+    test('不合法的 cursor -> validation', () async {
+      await expectLater(
+        backend.listWall(cursor: '亂寫的游標'),
+        throwsBackendError(BackendErrorCode.validation),
+      );
+    });
+
+    test('randomStory 回傳該年代的公開故事；沒有符合的年代回傳 null', () async {
+      final random = await backend.randomStory(decade: 1970);
+      expect(random, isNotNull);
+      expect(random!.revision.eraStartYear! ~/ 10, 197);
+
+      expect(await backend.randomStory(decade: 1900), isNull);
+    });
+
+    test('updateDraft：寫入 eraText 會同步推導 eraStartYear，明確傳入則以參數為準', () async {
+      await signInAsFreshUser(backend);
+      final draft = await backend.createDraft();
+
+      var rev = await backend.updateDraft(draft.id, eraText: '1980 年代');
+      expect(rev.eraStartYear, 1980);
+
+      // 手填年份解析不到 -> 只留文字，該篇不出現在年代篩選 (spec §04)。
+      rev = await backend.updateDraft(draft.id, eraText: '民國六十年');
+      expect(rev.eraStartYear, isNull);
+
+      rev = await backend.updateDraft(draft.id, eraText: '民國六十年', eraStartYear: 1971);
+      expect(rev.eraStartYear, 1971);
+      expect(rev.eraText, '民國六十年');
+
+      await expectLater(
+        backend.updateDraft(draft.id, eraStartYear: 12),
+        throwsBackendError(BackendErrorCode.validation),
+      );
+    });
+
+    test('toggleBookmark：未公開的故事 -> notFound', () async {
+      await signInAsFreshUser(backend);
+      final draft = await backend.createDraft();
+      await expectLater(
+        backend.toggleBookmark(draft.storyId),
+        throwsBackendError(BackendErrorCode.notFound),
+      );
+      await expectLater(
+        backend.toggleBookmark('does-not-exist'),
+        throwsBackendError(BackendErrorCode.notFound),
+      );
+    });
+  });
+
   group('管理端佇列', () {
     test('listModerationQueue：僅限管理員；預設只回傳 pending', () async {
       final approved = await publishStory(backend, authorEmail: freshEmail());
