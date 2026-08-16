@@ -32,6 +32,9 @@ class Panel extends StatelessWidget {
       color: nested
           ? WallColors.surfaceContainerHigh
           : WallColors.surfaceContainer,
+      // Explicit, not inherited: under a bare MaterialApp (as in other
+      // agents' widget tests) Card's own default margin would reappear.
+      margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(nested ? 4 : 6),
         side: const BorderSide(color: WallColors.hairlinePanel),
@@ -66,6 +69,8 @@ class StatusBadge extends StatelessWidget {
     '已刪除': _bad,
     // moderationStatusLabel()
     '已核准': _ok,
+    // story lifecycle (_lifecycleLabel)
+    '上架中': _ok,
     // user lifecycle
     '已停權': _bad,
   };
@@ -176,10 +181,13 @@ class BrowsePill extends StatelessWidget {
   /// 長按「記憶牆」＝隨機翻閱一篇 (spec §01).
   final VoidCallback? onWallLongPress;
 
-  static const _segments = <({String label, IconData active, IconData inactive})>[
-    (label: '記憶牆', active: Icons.grid_view, inactive: Icons.grid_view_outlined),
-    (label: '地圖', active: Icons.map, inactive: Icons.map_outlined),
-    (label: '投稿', active: Icons.edit, inactive: Icons.edit_outlined),
+  static const _segments =
+      <({String label, String tooltip, IconData active, IconData inactive})>[
+    (label: '記憶牆', tooltip: '記憶牆', active: Icons.grid_view, inactive: Icons.grid_view_outlined),
+    (label: '地圖', tooltip: '地圖', active: Icons.map, inactive: Icons.map_outlined),
+    // The tooltip is the長按/hover copy AND the handle the integration suite
+    // taps compose by (`find.byTooltip('新增故事')`), so it is not '投稿'.
+    (label: '投稿', tooltip: '新增故事', active: Icons.edit, inactive: Icons.edit_outlined),
   ];
 
   @override
@@ -232,7 +240,7 @@ class _BrowseSegment extends StatelessWidget {
     required this.onLongPress,
   });
 
-  final ({String label, IconData active, IconData inactive}) segment;
+  final ({String label, String tooltip, IconData active, IconData inactive}) segment;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -243,7 +251,9 @@ class _BrowseSegment extends StatelessWidget {
       button: true,
       selected: selected,
       label: segment.label,
-      child: InkWell(
+      child: Tooltip(
+        message: segment.tooltip,
+        child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(20),
@@ -288,6 +298,7 @@ class _BrowseSegment extends StatelessWidget {
               ),
             ),
           ),
+        ),
         ),
       ),
     );

@@ -92,10 +92,15 @@ class ErrorRetry extends StatelessWidget {
 }
 
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.message, this.onRetry});
+  const EmptyState({super.key, required this.message, this.onRetry, this.label});
 
   final String message;
   final VoidCallback? onRetry;
+
+  /// Optional mono label above the explanation (spec §2 States). Left null on
+  /// the eight existing callers: a single hardcoded Latin word standing over
+  /// every 繁中 empty message in the app reads worse than no label at all.
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -105,8 +110,10 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const MicroLabel('NOTHING HERE'),
-            const SizedBox(height: 12),
+            if (label != null) ...[
+              MicroLabel(label!),
+              const SizedBox(height: 12),
+            ],
             Text(message, textAlign: TextAlign.center, style: WallText.body),
             if (onRetry != null) ...[
               const SizedBox(height: 16),
@@ -228,9 +235,15 @@ class StoredImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // cacheWidth is a decode size in PHYSICAL pixels, but callers naturally
+    // pass the logical width they laid the image out at. Scale it here so a
+    // 172pt tile on a 3x screen decodes at 516px instead of rendering soft.
+    final decodeWidth = cacheWidth == null
+        ? null
+        : (cacheWidth! * MediaQuery.devicePixelRatioOf(context)).round();
     return Image(
       image: ResizeImage.resizeIfNeeded(
-        cacheWidth,
+        decodeWidth,
         null,
         backend.imageFor(storagePath),
       ),

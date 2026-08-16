@@ -189,4 +189,40 @@ void main() {
     await tester.tap(segments.at(1));
     expect(tapped, [1]);
   });
+
+  testWidgets('FilledButton 在無限寬度的 Row 中不會因 minimumSize 崩潰', (tester) async {
+    // Regression: minimumSize: Size.fromHeight(52) is Size(infinity, 52),
+    // which reaches RenderConstrainedBox as minWidth: infinity and throws
+    // in any unbounded-width parent — e.g. the moderation queue's action row.
+    await tester.pumpWidget(MaterialApp(
+      theme: wallTheme(),
+      home: Scaffold(
+        body: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [FilledButton(onPressed: () {}, child: const Text('核准'))],
+        ),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Panel 底層必須是 Card（稽核與我的投稿的 finder 依賴它）', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: wallTheme(),
+      home: const Scaffold(body: Panel(child: Text('內容'))),
+    ));
+    expect(
+      find.descendant(of: find.byType(Panel), matching: find.byType(Card)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('StatusBadge 認得故事生命週期的「上架中」', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(body: StatusBadge('上架中')),
+    ));
+    final box = tester.widget<Container>(find.descendant(
+      of: find.byType(StatusBadge), matching: find.byType(Container)).first);
+    expect((box.decoration as BoxDecoration).color, WallColors.okContainer);
+  });
 }

@@ -22,6 +22,15 @@ const ColorScheme wallScheme = ColorScheme(
   onSurfaceVariant: Color(0xFFA89E91),
   outline: Color(0x29F2ECE1),
   outlineVariant: Color(0x14F2ECE1),
+  // Spec §1.1 maps these explicitly. Left unset they all fall back to
+  // `surface`, so anything self-styling from the M3 container ladder —
+  // StoredImage's broken-image placeholder, menus, bottom sheets — paints
+  // page-background-on-page-background and disappears.
+  surfaceContainer: Color(0xFF221D17),
+  surfaceContainerHigh: Color(0xFF2B251D),
+  surfaceContainerHighest: Color(0xFF2B251D),
+  surfaceContainerLow: Color(0xFF221D17),
+  surfaceContainerLowest: Color(0xFF17140F),
 );
 
 /// Tokens from spec §1 that have no `ColorScheme` slot.
@@ -162,6 +171,11 @@ ThemeData wallTheme() {
       color: WallColors.surfaceContainer,
       elevation: 0,
       margin: EdgeInsets.zero,
+      // Without these a Card tints itself from colorScheme.surfaceTint
+      // (amber) the moment anyone raises its elevation, and a filled or
+      // image child paints square corners outside the radius.
+      surfaceTintColor: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(6)),
       ),
@@ -173,7 +187,12 @@ ThemeData wallTheme() {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(52),
+        // NOT Size.fromHeight(52): that is Size(infinity, 52), which becomes
+        // a minWidth of infinity and throws "given an infinite size during
+        // layout" in any unbounded-width parent — a bare Row in the
+        // moderation queue, for one. Page-wide CTAs opt in to full width
+        // with SizedBox(width: double.infinity) instead.
+        minimumSize: const Size(64, 52),
         shape: const StadiumBorder(),
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
       ),
