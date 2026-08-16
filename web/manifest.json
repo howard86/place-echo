@@ -1,11 +1,11 @@
 {
-    "name": "place_echo",
-    "short_name": "place_echo",
+    "name": "地方記憶地圖",
+    "short_name": "地方記憶地圖",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "地方記憶地圖 — 在地記憶故事地圖：訪客瀏覽已發布故事，登入者投稿，管理員審核。",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -1,5 +1,5 @@
 name: place_echo
-description: "A new Flutter project."
+description: "地方記憶地圖 — a local-memory map: guests browse published stories pinned to a map, signed-in users write and submit them, admins moderate."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
