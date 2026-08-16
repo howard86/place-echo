@@ -119,6 +119,14 @@ deployed.
   no decade. The submit form says so at the point of entry, but there is no
   backfill for content written before this shipped beyond the regex in
   `0006_era_start_year.sql`.
+- **A fresh install does not show the two-column wall.** Spec §5.1 says the
+  wall falls back to a single column of 字牌 cards when fewer than 30% of the
+  stories on the first page have a photo. The seed data contains no images at
+  all, so a clean install always renders that fallback — the staggered masonry
+  that the design centres on only appears once real photo-carrying content
+  exists. This is the specified behaviour, not a defect, but it means a demo
+  on seed data does not show the headline screen. Submit a story with a photo
+  first, or seed images, before showing the wall to anyone.
 - **Thumbnails are generated client-side at upload.** `image_pipeline.dart`
   encodes a second 480px JPEG next to the 2048px original. Images uploaded
   before this change have no thumbnail and fall back to the full-size file,
