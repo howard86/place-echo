@@ -283,6 +283,10 @@ ThemeData wallTheme() {
       contentTextStyle: TextStyle(fontSize: 15, color: wallScheme.onSurface),
       actionTextColor: wallScheme.primary,
       behavior: SnackBarBehavior.floating,
+      // A floating SnackBar's default 10px bottom inset puts it straight on
+      // top of the BrowsePill (56 high over a 26 inset), swallowing taps on
+      // 記憶牆/地圖/投稿 for as long as it shows. Clear the pill instead.
+      insetPadding: const EdgeInsets.fromLTRB(15, 5, 15, 92),
       elevation: 0,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(6)),
